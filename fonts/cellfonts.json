@@ -1,7 +1,7 @@
 {
  "comment": "The menu's cell font glyph files (scripts/build_fonts.py, format src/core/cellfont.h): their inputs and outputs, SHA-256. Each under its font's licence (THIRD_PARTY.md). make_frontend.py packs only outputs that match.",
  "tools": {
-  "freetype": "2.14.3"
+  "freetype": "debian-freetype-2.13.3"
  },
  "fonts": {
   "rounded": {
@@ -12,7 +12,7 @@
    "mode": "smooth",
    "file": "rounded.bin",
    "bytes": 560064,
-   "output": "9dd3a1c209fda5c3c2b254afe16387a4f7aa0a6266cd3ed40d99139255ac2868"
+   "output": "8152d02fa51b1294f09d2b84ad6f369e3ffb8b53e0517c95c6137043c66c6850"
   },
   "recursive": {
    "inputs": {
@@ -21,7 +21,7 @@
    "mode": "smooth",
    "file": "recursive.bin",
    "bytes": 560064,
-   "output": "b75bf46681159b923ef67fdefdd24680eb6b95d0703c64ddd863b14312490c23"
+   "output": "9f1af54121e38540e5e5427a2d699636403480e4ab183b264b6194b2f4f6b037"
   },
   "ubuntu": {
    "inputs": {
@@ -31,7 +31,7 @@
    "mode": "smooth",
    "file": "ubuntu-mono-derivative-paperplane.bin",
    "bytes": 560064,
-   "output": "be9c123ef76e995b32551ae38ac969c1391359c4aecd8c080ffa5b2ddfda5d20"
+   "output": "cbda931840dde12f6e40b1fb5ed4a928a3b908b8acee551297b86ff1c1c7b08f"
   },
   "departure": {
    "inputs": {
