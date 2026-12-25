@@ -24,7 +24,7 @@ PINS = os.path.join(ROOT, "fonts", "cellfonts.json")
 SOURCES = os.path.join(ROOT, "third_party", "pins.json")
 TOOLS = os.path.join(ROOT, "out", "fonts-tools")
 OUT_DIR = os.path.join(ROOT, "out", "fonts")
-BREW = "/opt/homebrew/opt"
+BREW = os.environ.get("PP_BREW_OPT", "/opt/homebrew/opt")  # r36s: Linux build host sets PP_BREW_OPT
 # Settings > Appearance > Font's fonts (src/core/cellfont.h pp_font_infos, the same files): the source (a key of
 # third_party/pins.json), the font file in it (None: the source is the font), how it is drawn, the glyph file, the
 # licence files that go beside it.

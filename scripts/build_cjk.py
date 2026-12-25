@@ -34,7 +34,7 @@ OUT_DIR = os.path.join(ROOT, "out", "fonts")
 OUT = os.path.join(OUT_DIR, "cjk-sc.bin")
 TOOLS = os.path.join(ROOT, "out", "cjk-tools")
 BUILTIN = os.path.join(ROOT, "src", "core", "cjk_builtin.h")
-BREW = "/opt/homebrew/opt"
+BREW = os.environ.get("PP_BREW_OPT", "/opt/homebrew/opt")  # r36s: Linux build host sets PP_BREW_OPT
 # The language list's name for Chinese (src/core/lang.c pp_langs): drawn from the menu's own glyphs.
 BUILTIN_TEXT = "简体中文"
 REC = 260
