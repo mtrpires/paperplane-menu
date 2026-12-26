@@ -85,12 +85,39 @@ int pp_name_cmp(const char *a, const char *b)
 
 /* qsort takes no context argument, and qsort_r is not in every libc the menu is built with. Only the worker sorts. */
 static _Thread_local const char *t_pool;
+static _Thread_local const char *t_titles;
+
+static const char *sort_name(const struct pp_item *it)
+{
+	return (t_titles && it->title) ? t_titles + it->title : t_pool + it->off;
+}
 
 static int item_cmp(const void *pa, const void *pb)
 {
 	const struct pp_item *a = pa, *b = pb;
 	if (a->is_dir != b->is_dir) return a->is_dir ? -1 : 1;
+	int c = pp_name_cmp(sort_name(a), sort_name(b));
+	if (c != 0) return c;
 	return pp_name_cmp(t_pool + a->off, t_pool + b->off);
+}
+
+void pp_listing_sort(struct pp_listing *l)
+{
+	if (!l || l->count < 2) return;
+	t_pool = l->pool;
+	t_titles = l->titles;
+	qsort(l->items, l->count, sizeof *l->items, item_cmp);
+}
+
+const char *pp_item_shown(const struct pp_listing *l, const struct pp_item *it, size_t *shown)
+{
+	if (l && l->titles && it->title) {
+		const char *t = l->titles + it->title;
+		if (shown) *shown = strlen(t);
+		return t;
+	}
+	if (shown) *shown = it->shown;
+	return l->pool + it->off;
 }
 
 static int entry_is_dir(DIR *d, const struct dirent *e)
@@ -105,7 +132,7 @@ static int entry_is_dir(DIR *d, const struct dirent *e)
 int pp_list_dir(const char *path, const char *const *exts, struct pp_listing *out,
                 atomic_uint *progress, void (*pause_check)(void))
 {
-	struct pp_listing l = { NULL, 0, NULL, 0, 0 };
+	struct pp_listing l = { 0 };
 	size_t item_cap = 256, pool_cap = 16384, pool_used = 0;
 	DIR *d = opendir(path);
 	if (!d) return -1;
@@ -143,14 +170,14 @@ int pp_list_dir(const char *path, const char *const *exts, struct pp_listing *ou
 		memcpy(l.pool + pool_used, e->d_name, len + 1);
 		struct pp_item *it = &l.items[l.count++];
 		it->off = (uint32_t)pool_used;
+		it->title = 0;
 		it->is_dir = (uint32_t)is_dir;
 		it->shown = (uint32_t)(is_dir ? len : pp_name_shown(l.pool + pool_used));
 		pool_used += len + 1;
 		if (progress && (l.count & 0xFF) == 0) atomic_store(progress, (unsigned)l.count);
 	}
 	closedir(d);
-	t_pool = l.pool;
-	qsort(l.items, l.count, sizeof *l.items, item_cmp);
+	pp_listing_sort(&l);
 	if (progress) atomic_store(progress, (unsigned)l.count);
 	*out = l;
 	return 0;
@@ -218,5 +245,6 @@ void pp_listing_free(struct pp_listing *l)
 {
 	free(l->items);
 	free(l->pool);
+	free(l->titles);
 	memset(l, 0, sizeof *l);
 }

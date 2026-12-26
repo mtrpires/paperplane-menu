@@ -50,6 +50,7 @@ void test_cheevos_files(void);
 void test_ppinfo_values(void);
 void test_ppinfo_index(void);
 void test_ppinfo_files(void);
+void test_titles(void);
 void test_preview_wrap(void);
 void test_preview_scroll(void);
 void test_preview_star(void);

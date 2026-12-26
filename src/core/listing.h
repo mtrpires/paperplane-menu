@@ -8,6 +8,7 @@
 
 struct pp_item {
 	uint32_t off;      /* name, in pool */
+	uint32_t title;    /* display title offset in listing.titles (0: use filename) */
 	uint32_t is_dir:1;
 	uint32_t shown:31; /* bytes of the name to show: the file extension is left out */
 };
@@ -25,6 +26,7 @@ struct pp_listing {
 	struct pp_item *items;
 	size_t count;
 	char *pool;
+	char *titles;        /* optional title pool (offset 0 is '\0'), used when item.title != 0 */
 	unsigned media_dirs; /* enum pp_media_dir bits */
 	int gamelist;        /* the folder has a gamelist.xml (any case): a system's ratings and synopses (ppinfo.h) */
 };
@@ -56,6 +58,10 @@ int pp_dir_has_visible(const char *path, const char *const *exts);
 int pp_count_games(const char *path, const char *const *exts, int depth, int (*stop)(void),
                    unsigned *games, unsigned *folders);
 void pp_listing_free(struct pp_listing *l);
+/* Sorts l->items: folders before files, then by display title (or filename) via pp_name_cmp, tie-breaking on filename. */
+void pp_listing_sort(struct pp_listing *l);
+/* Display text for item it (real title if present, else filename without extension) and its byte length. */
+const char *pp_item_shown(const struct pp_listing *l, const struct pp_item *it, size_t *shown);
 /* Case-insensitive, numbers in order: "Game 2" before "Game 10". */
 int pp_name_cmp(const char *a, const char *b);
 /* Bytes of a file's name the game list shows: the extension is left out. */

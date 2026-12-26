@@ -22,6 +22,7 @@
 #include "layout.h"
 #include "listing.h"
 #include "switcher.h"
+#include "titles.h"
 #include "ui_colours.h"
 
 #define LAY pp_layout
@@ -334,6 +335,7 @@ static void *session_main(void *arg)
 	syscall(SYS_ioprio_set, 1, 0, 3 << 13); /* IOPRIO_WHO_PROCESS, this thread, IOPRIO_CLASS_IDLE (readahead.c) */
 #endif
 	struct pp_recent *l = malloc(sizeof *l);
+	struct pp_titles *titles = NULL;
 	int n = s->game, frames = 0;
 	if (l && pp_recent_load(s->root, l) != 0) pp_log_event("switcher_list", "bad=1");
 	for (int i = 0; l && i < l->n; i++) {
@@ -348,10 +350,9 @@ static void *session_main(void *arg)
 		struct sw_item *it = &s->items[n++];
 		it->e = *e;
 		it->sys = sys;
-		const char *base = strrchr(e->rom, '/');
-		base = base ? base + 1 : e->rom;
-		snprintf(it->title, sizeof it->title, "%.*s", (int)pp_name_shown(base), base);
+		pp_title_shown(&titles, sys, e->rom, it->title, sizeof it->title);
 	}
+	pp_titles_free(titles);
 	free(l);
 	atomic_store(&s->listed, n);
 	s->wake();

@@ -40,6 +40,7 @@
 #include "diag_logs.h"
 #include "kernel_file.h"
 #include "ports.h"
+#include "titles.h"
 
 struct pp_startup pp_startup;
 
@@ -499,6 +500,10 @@ static void do_scan(struct pp_dir *d)
 	struct pp_listing l;
 	int rc = pp_list_dir(d->path, d->sys ? d->sys->exts : NULL, &l, &d->progress, pause_check);
 	if (rc == 0) {
+		if (d->sys && (d->sys->flags & PP_SYS_F_TITLES)) {
+			size_t named = pp_titles_apply(d->path, &l);
+			pp_log_event("titles", "named=%zu items=%zu path=%s", named, l.count, d->path);
+		}
 		d->list = l;
 		/* The carousel's count, when no folder is in it: its files (folders come first in the list). */
 		if (!l.count || !l.items[0].is_dir) atomic_store(&d->games, (int)(l.count > INT32_MAX ? INT32_MAX : l.count));

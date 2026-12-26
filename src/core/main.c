@@ -63,6 +63,7 @@
 #include "saves_layout.h"
 #include "screensaver.h"
 #include "switcher.h"
+#include "titles.h"
 #include "listing.h"
 #include "settings.h"
 #include "testlog.h"
@@ -3485,11 +3486,11 @@ static void resume_launch(void)
 {
 	static struct pp_launch_req req;
 	const struct pp_resume *m = &pp_startup.resume_game;
-	const char *base = strrchr(m->rom, '/');
-	base = base ? base + 1 : m->rom;
 	snprintf(req.rom, sizeof req.rom, "%s", m->rom);
-	snprintf(req.title, sizeof req.title, "%.*s", (int)pp_name_shown(base), base); /* as the list shows it */
 	req.sys = pp_startup.resume_sys;
+	struct pp_titles *titles = NULL;
+	pp_title_shown(&titles, req.sys, m->rom, req.title, sizeof req.title); /* as the list shows it */
+	pp_titles_free(titles);
 	g_resume_load[0] = 0;
 	if (m->has_state) snprintf(g_resume_load, sizeof g_resume_load, "PP_RESUME_LOAD=%s/" PP_RESUME_STATE, pp_games_root());
 	else g_fresh_start = 1; /* hardcore: not standalone PPSSPP's auto load either */
