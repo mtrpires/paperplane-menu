@@ -706,6 +706,7 @@ static struct {
 	struct pp_wifi_summary wifi; /* the status thread's copy */
 	int time_auto; /* -1 until Settings first opens and reads it */
 	int ssh; /* the same, for "SSH" */
+	int ssh_keys; /* 1 when GAMES/PaperPlane/ssh/authorized_keys is non-empty (key-only SSH) */
 	int restarting; /* OV_POWERING says "Restarting..." */
 	int toast; /* the banner is a controller's toast (pp_ui_toast) */
 	const struct pp_system *focus; /* One-console mode in force (focus_apply): its game list is the bottom of the stack */
@@ -901,6 +902,7 @@ static void open_settings(void)
 	/* Once a boot, after the first frame: a small file on GAMES. Toggles keep it up to date. */
 	if (ui.time_auto < 0 && pp_time_auto_available()) ui.time_auto = pp_time_auto_read();
 	if (ui.ssh < 0 && pp_ssh_available()) ui.ssh = pp_ssh_read();
+	if (pp_ssh_available()) ui.ssh_keys = pp_ssh_keys();
 	pp_portmaster_check(); /* one stat on GAMES: the Install PortMaster row */
 	pp_scr_check(); /* once a boot: the Scraper row (its program asked whether it has a key) */
 	pp_tdir_list(); /* the community themes on the card: Theme's values (themes_dir.h) */
@@ -4025,7 +4027,10 @@ static void draw_settings(void)
 	if (kind == ROW_SSH) {
 		const struct pp_wifi_summary *ws = wifi_now();
 		int iplen = (int)strcspn(ws->ip, "/"); /* the address alone, without a /prefix */
-		if (ws->connected && iplen > 0) {
+		if (ui.ssh_keys == 1) {
+			if (ws->connected && iplen > 0) snprintf(ssh_hint, sizeof ssh_hint, "root@%.*s", iplen, ws->ip);
+			else ssh_hint[0] = 0;
+		} else if (ws->connected && iplen > 0) {
 			/* Where the full hint does not fit its line (Large text), the address alone; the
 			 * password stays in the hint before Wi-Fi connects. */
 			int n = snprintf(ssh_hint, sizeof ssh_hint, T("root@%.*s, password paperplane"), iplen, ws->ip);
@@ -4038,11 +4043,16 @@ static void draw_settings(void)
 		 * text), as the SSH row's hint; connected with SSH off: the device's name and address; otherwise none. */
 		const char *ts_ip = pp_nsc_ts_address(), *form = "none";
 		if (ts_ip && ui.ssh == 1) {
-			int n = snprintf(net_hint, sizeof net_hint, T("root@%s, password paperplane"), ts_ip);
-			form = "ssh";
-			if (n + HINT_COLS > FOOT_COLS) {
+			if (ui.ssh_keys == 1) {
 				snprintf(net_hint, sizeof net_hint, "root@%s", ts_ip);
 				form = "ssh-short";
+			} else {
+				int n = snprintf(net_hint, sizeof net_hint, T("root@%s, password paperplane"), ts_ip);
+				form = "ssh";
+				if (n + HINT_COLS > FOOT_COLS) {
+					snprintf(net_hint, sizeof net_hint, "root@%s", ts_ip);
+					form = "ssh-short";
+				}
 			}
 		} else {
 			pp_nsc_row_hint(PP_NET_TAILSCALE, net_hint, sizeof net_hint);
@@ -4065,7 +4075,7 @@ static void draw_settings(void)
 	                  : NULL;
 	const char *hint = kind == SET_THEME ? theme_hint() : kind == ROW_FILES ? T("Manage files on the card") : kind == ROW_XFER ? T("Copy files over Wi-Fi")
 	                 : kind == ROW_SCRAPER ? T("Data: ScreenScraper.fr")
-	                 : kind == ROW_SSH ? ssh_hint : kind == SET_RESUME_GAME ? pp_tr(RESUME_HINT) : what ? pp_tr(what)
+	                 : kind == ROW_SSH ? (ssh_hint[0] ? ssh_hint : NULL) : kind == SET_RESUME_GAME ? pp_tr(RESUME_HINT) : what ? pp_tr(what)
 	                 : kind == ROW_PORTMASTER ? T("Download over Wi-Fi")
 	                 : kind == ROW_RA_RESET ? (atomic_load(&pp_startup.ra_saved) ? T("Saved settings in use") : T("Defaults in use"))
 	                 : kind > ROW_HK(PP_HK_HOTKEY) && kind < ROW_HK_RESET && hk_hint[0] ? hk_hint

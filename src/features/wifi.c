@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -425,6 +426,14 @@ int pp_ssh_read(void)
 		close(fd);
 	}
 	return c == '1';
+}
+
+int pp_ssh_keys(void)
+{
+	char path[600];
+	struct stat st;
+	snprintf(path, sizeof path, "%s/PaperPlane/ssh/authorized_keys", pp_env("PAPERPLANE_GAMES", "/mnt/games"));
+	return stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
 }
 
 int pp_ssh_set(int on)

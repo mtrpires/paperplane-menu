@@ -118,6 +118,8 @@ int pp_ssh_available(void);
 /* "SSH" as saved on GAMES (PaperPlane/ssh/enabled): 1 only if it says 1 (off by default). Reads
  * the card: call it after the first frame, when Settings opens. */
 int pp_ssh_read(void);
+/* 1 when GAMES/PaperPlane/ssh/authorized_keys exists and is non-empty (key-only SSH). */
+int pp_ssh_keys(void);
 /* Starts "ppssh on|off", which saves the choice and starts or stops the server (it runs only while
  * Wi-Fi is on too). Does not wait. Returns 0 if it started. */
 int pp_ssh_set(int on);

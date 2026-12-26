@@ -5244,6 +5244,38 @@ class TestSsh(WifiCase):
         self.assertNotEqual(self.pixels("on"), self.pixels("at"))
 
     def test_no_row_without_dropbear(self):
+    def test_key_only_hint_omits_password(self):
+        d = os.path.join(self.games, "PaperPlane", "ssh")
+        os.makedirs(d)
+        with open(os.path.join(d, "enabled"), "w") as fh:
+            fh.write("1\n")
+        keys = os.path.join(d, "authorized_keys")
+        def hint_ink(name):
+            p = self.pixels(name)
+            bg = p[(480 * 720 + 4) * 4:(480 * 720 + 4) * 4 + 3]
+            return sum(1 for y in range(480, 504) for x in range(0, 720)
+                       if p[(y * 720 + x) * 4:(y * 720 + x) * 4 + 3] != bg)
+        r = self.go("waitall\npress START\n" + self.TO_ROW + "snap nokey\nquit\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(keys, "w") as fh:
+            fh.write("")
+        r = self.go("waitall\npress START\n" + self.TO_ROW + "snap empty\nquit\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.pixels("nokey"), self.pixels("empty"))
+        with open(keys, "w") as fh:
+            fh.write("ssh-ed25519 AAAA test\n")
+        r = self.go("waitall\npress START\n" + self.TO_ROW + "snap key_off\nquit\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(hint_ink("key_off"), 0)
+        self.state(wifi="on", link="COMPLETED", ssid_hex=hx("Home"), ip="192.0.2.20/24", connected="1")
+        r = self.go("waitall\nwaitbattery\npress START\n" + self.TO_ROW + "snap key_on\nquit\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        os.remove(keys)
+        r = self.go("waitall\nwaitbattery\npress START\n" + self.TO_ROW + "snap nokey_on\nquit\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(self.pixels("nokey_on"), self.pixels("key_on"))
+        self.assertLess(hint_ink("key_on"), hint_ink("nokey_on"))
+
         os.remove(self.dropbear)
         # Network then has Wi-Fi alone; General's Volume (its first row): Right there changes it, no ppssh call.
         r = self.go("waitall\npress START\npress R1\npress R1\npress DOWN\npress L1\npress L1\npress RIGHT\n"
@@ -5602,6 +5634,11 @@ class TestNetappScreens(NetappsCase):
         self.run_ok(to_ts + "waitlog tailscale_hint_host form=ssh-short\nsnap short\n")
         self.keep("short", "122b-settings-tailscale-hint-ssh-large")
 
+        # Normal text with authorized_keys present: address alone, no password.
+        settings_file(self.games, "text_size=normal\n")
+        with open(os.path.join(self.games, "PaperPlane", "ssh", "authorized_keys"), "w") as fh:
+            fh.write("ssh-ed25519 AAAA test\n")
+        self.run_ok(to_ts + "waitlog tailscale_hint_host form=ssh-short\n")
     def test_tailscale_switch_and_wifi_off_offers_the_wifi_screen(self):
         self.run_ok(self.TO_TS + "press A\n" + self.shows(page=0, on=0, line="", rows=1, frows=0) + "snap off\npress RIGHT\n" +
                     self.shows(page=0, on=1, line="Starting...", rows=1, frows=0) + "snap on\n")
