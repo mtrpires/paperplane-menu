@@ -60,6 +60,62 @@ static const char *busybox(void) { return pp_env("PP_PORTS_BUSYBOX", "/bin/busyb
 static const char *bash(void) { return pp_env("PP_PORTS_BASH", "/bin/bash"); }
 static const char *python(void) { return pp_env("PP_PORTS_PYTHON", "/usr/bin/python3"); }
 static const char *installer(void) { return pp_env("PP_PORTS_INSTALLER", "/frontend/paperplane/pm-install.py"); }
+static const char *portmouse_bin(void) { return pp_env("PP_PORTS_MOUSE_BIN", "/frontend/paperplane/bin/pp-portmouse"); }
+static pid_t g_portmouse_pid;
+static char g_portmouse_env[640];
+
+void pp_ports_mouse_stop(void)
+{
+	if (g_portmouse_pid <= 0) return;
+	pid_t p = g_portmouse_pid;
+	g_portmouse_pid = 0;
+	kill(p, SIGTERM);
+	int st = 0;
+	for (int i = 0; i < 30; i++) {
+		if (waitpid(p, &st, WNOHANG) == p) return;
+		usleep(10000);
+	}
+	kill(p, SIGKILL);
+	while (waitpid(p, &st, 0) < 0 && errno == EINTR) {}
+}
+
+static void portmouse_start(void)
+{
+#ifdef PP_HOST
+	return;
+#else
+	pp_ports_mouse_stop();
+	const char *bin = portmouse_bin();
+	if (access(bin, X_OK) != 0) return;
+	char state_path[560];
+	snprintf(state_path, sizeof state_path, "%s/port-mouse", pp_env("PAPERPLANE_RUN", "/run/paperplane"));
+	int pfd[2];
+	if (pipe(pfd) != 0) return;
+	char fd_arg[16];
+	snprintf(fd_arg, sizeof fd_arg, "%d", pfd[1]);
+	pid_t pid = fork();
+	if (pid == 0) {
+		close(pfd[0]);
+		int null_fd = open("/dev/null", O_RDWR);
+		if (null_fd >= 0) { dup2(null_fd, 0); dup2(null_fd, 1); dup2(null_fd, 2); if (null_fd > 2) close(null_fd); }
+		char *argv[] = { (char *)bin, state_path, fd_arg, NULL };
+		execv(bin, argv);
+		_exit(127);
+	}
+	close(pfd[1]);
+	if (pid > 0) {
+		g_portmouse_pid = pid;
+		struct pollfd p = { .fd = pfd[0], .events = POLLIN };
+		if (poll(&p, 1, 500) > 0) {
+			char b = '0';
+			ssize_t n = read(pfd[0], &b, 1);
+			(void)n;
+			if (pp_testlog) pp_log_event("port_mouse", "ready=%c pid=%d", b, (int)pid);
+		}
+	}
+	close(pfd[0]);
+#endif
+}
 
 static int g_prepared;
 static int g_pm_missing = -1;
@@ -555,7 +611,7 @@ char **pp_ports_environment(char **base)
 	snprintf(home, sizeof home, "HOME=%s/Saves/PORTS", pp_games_root());
 	size_t n = 0;
 	while (base[n]) n++;
-	char **env = calloc(n + 8, sizeof *env); /* and LD_LIBRARY_PATH, the turn's or the output's four (ports.h pp_ports_output) */
+	char **env = calloc(n + 12, sizeof *env); /* LD_LIBRARY_PATH, turn/output, and port-mouse cursor vars */
 	if (!env) return base;
 	const char *old = "";
 	size_t k = 0;
@@ -582,6 +638,11 @@ char **pp_ports_environment(char **base)
 		env[k++] = g_out_scale;
 	}
 	if (g_out_pcm) env[k++] = (char *)g_out_pcm;
+	/* Keep KMSDRM hardware cursor hidden during ports until L3+R3 Mouse Mode activates. */
+	snprintf(g_portmouse_env, sizeof g_portmouse_env, "SDL_KMSDRM_CURSOR_STATE_FILE=%s/port-mouse",
+	         pp_env("PAPERPLANE_RUN", "/run/paperplane"));
+	env[k++] = (char *)"SDL_KMSDRM_CURSOR_ON_MOTION=1";
+	env[k++] = g_portmouse_env;
 	/* SDL's frame log: the H700's test-boot record (main.c reads it back there only). */
 	if (pp_testlog && pp_on_h700()) env[k++] = (char *)"SDL_KMSDRM_STATS=1";
 	env[k] = NULL;
@@ -834,6 +895,7 @@ pid_t pp_ports_spawn(const char *script, char **env)
 		}
 		pp_log_event("port_players", "pads=%d builtin_hidden=%d same_ids=%d", n_pads, own_env != NULL, same);
 	}
+	portmouse_start();
 	int log_fd = open_port_log(script, ".txt");
 	sigset_t old_mask;
 	pid_t pid = pp_fork_game(&old_mask);

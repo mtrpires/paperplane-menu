@@ -18,3 +18,6 @@ Fonts (in the packs): pre-drawn glyphs of
   SIL Open Font License 1.1: OFL-ChangaOne.txt
 - Noto Sans SC Medium (the Chinese characters of the menu's own texts, cjk-<px>.ppf), Copyright 2014-2021 Adobe
   (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1: OFL-NotoSansSC.txt
+
+The Arcade (CPS-2 style) and Neo Geo (AES/MVS style) cartridge shells (frames/arcade.png and neogeo.png) are
+custom blank neutral-grey shells generated for this R36S build with Gemini (Nano Banana) and measured by script.

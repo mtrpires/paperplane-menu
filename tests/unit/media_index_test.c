@@ -56,6 +56,9 @@ void test_media_index(void)
 	CHECK(!pp_name_visible("VIDEO", 1, gba));
 	CHECK(!pp_name_visible(".media", 1, gba));
 	CHECK(pp_name_visible("Hacks", 1, gba));
+	CHECK(!pp_name_visible("files", 1, gba));
+	CHECK(!pp_name_visible("FILES", 1, gba));
+	CHECK(pp_name_visible("files.gba", 0, gba));
 	CHECK(pp_name_visible("video.gba", 0, gba));
 	{ /* Ports (systems.c): the scripts only, never a folder (PP_EXT_NO_DIRS) */
 		static const char *const ports[] = { PP_EXT_NO_DIRS, "sh", NULL };

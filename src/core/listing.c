@@ -44,7 +44,7 @@ int pp_name_visible(const char *name, int is_dir, const char *const *exts)
 	if (is_dir) {
 		if (exts && exts[0] && !strcmp(exts[0], PP_EXT_NO_DIRS)) return 0; /* a list of files only (Ports) */
 		/* What a Mac or a PC leaves on a card, and the menu's own media folders */
-		return strcmp(name, "System Volume Information") && strcmp(name, "__MACOSX") && !pp_media_dir_kind(name);
+		return strcmp(name, "System Volume Information") && strcmp(name, "__MACOSX") && strcasecmp(name, "files") && !pp_media_dir_kind(name);
 	}
 	if (!exts) return 1;
 	if (exts[0] && !strcmp(exts[0], PP_EXT_NO_DIRS)) exts++; /* folders were answered above: none */

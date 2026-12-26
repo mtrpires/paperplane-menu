@@ -194,6 +194,14 @@ frame.SUPA.tint = 3a3a3e
 frame.PKM.picture = frames/pkm.png
 frame.PKM.cover = 21 91 208 101
 frame.PKM.label.radius = 6
+frame.ARCADE.picture = frames/arcade.png
+frame.ARCADE.cover = 72 47 256 130
+frame.ARCADE.label.radius = 4
+frame.ARCADE.tint = 2e4a78
+frame.NEOGEO.picture = frames/neogeo.png
+frame.NEOGEO.cover = 36 69 308 158
+frame.NEOGEO.label.radius = 4
+frame.NEOGEO.tint = 4a4a52
 frame.PORTS.picture = frames/ports.png
 frame.PORTS.cover = 29 129 262 172
 frame.PORTS.tint = 2c2c30
@@ -263,6 +271,8 @@ frame.WSC.flip.depth = 0.033
 frame.SUPA.flip.depth = 0.091667
 frame.PKM.flip.depth = 0.117857
 frame.PKM.flip.edge = round
+frame.ARCADE.flip.depth = 0.095
+frame.NEOGEO.flip.depth = 0.115
 frame.PSP.flip.depth = 0.0525
 frame.PS.flip.depth = 0.006667
 frame.DC.flip.depth = 0.006667
@@ -382,10 +392,10 @@ home.icon.size = 176px
 home.icon.size_selected = 260px
 
 [size 960x720]
-shelf.frame.w = 510px
+shelf.frame.w = 468px
 games.place.font_size = 28px
 games.place.font_size_large = 30px
-shelf.frame.h = 380px
+shelf.frame.h = 350px
 shelf.cover.h = 380px
 font.title_bar.size = 42px
 font.title_bar.size_large = 56px
@@ -404,8 +414,8 @@ home.icon.size_selected = 300px
 # pictures' memory).
 [size 1024x768]
 like = 960x720
-shelf.frame.w = 480px
-shelf.frame.h = 390px
+shelf.frame.w = 450px
+shelf.frame.h = 360px
 shelf.cover.h = 390px
 home.name.pos = 256px 104px
 home.count.pos = 259px 178px

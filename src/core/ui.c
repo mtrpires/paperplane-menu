@@ -418,7 +418,7 @@ static int settings_check(char *why, size_t whylen)
 		struct pp_settings t = probe;
 		const int round = id == SET_THEME || id == SET_BACKGROUND || id == SET_ACCENT || id == SET_CLOCK || id == SET_LANGUAGE ||
 		                  id == SET_POWER_BUTTON || id == SET_PSP_EMULATOR || id == SET_TEXT_SIZE || id == SET_FONT ||
-		                  id == SET_GAME_LIST || id == SET_UPDATE_CHANNEL || id == SET_FOCUS;
+		                  id == SET_GAME_LIST || id == SET_UPDATE_CHANNEL || id == SET_FOCUS || id == SET_GRAPHICS_BACKEND;
 		if (!round)
 			for (int k = 0; k < 64 && pp_setting_step(&t, (enum pp_setting_id)id, -1); k++) {} /* from the lowest */
 		if (id == SET_GAME_LIST) t.game_list = PP_GAME_LIST_SHELF; /* chosen, so that a round comes back */
@@ -730,10 +730,10 @@ static const char *home_hints(const char *hints)
  * hotkeys (hotkeys.h). Apps: the rows that open something. row_kind(i) is what row i of the tab on show is: a
  * pp_setting_id or a ROW_* above. */
 #define ROW_END (-1)
-#define ROWS_MAX 22 /* the longest tab's rows and its ROW_END: General */
+#define ROWS_MAX 23 /* the longest tab's rows and its ROW_END: General */
 static const int g_tab_rows[TAB_COUNT][ROWS_MAX] = {
 	{ SET_VOLUME, SET_BRIGHTNESS, SET_BUTTON_SOUNDS, SET_SCREENSAVER, SET_SCREENSAVER_SOUND, SET_SCREEN_OFF, SET_SLEEP_AFTER, SET_SLEEP_POWEROFF,
-	  SET_POWER_BUTTON, SET_RESUME_GAME, SET_GAME_SWITCHER, SET_FOCUS, SET_PSP_EMULATOR, SET_CLOCK, SET_TIME_ZONE, ROW_TIME_AUTO,
+	  SET_POWER_BUTTON, SET_RESUME_GAME, SET_GAME_SWITCHER, SET_FOCUS, SET_PSP_EMULATOR, SET_GRAPHICS_BACKEND, SET_CLOCK, SET_TIME_ZONE, ROW_TIME_AUTO,
 	  SET_LANGUAGE, SET_DIAG_LOGS, SET_UPDATE_CHANNEL, ROW_UPDATE, ROW_ABOUT, ROW_END },
 	{ SET_THEME, SET_GAME_LIST, SET_BACKGROUND, SET_ACCENT, SET_FONT, SET_TEXT_SIZE, SET_GAME_VIDEO, SET_GAME_VIDEO_AUDIO, SET_MENU_CONTROLS,
 	  ROW_END },
@@ -778,6 +778,8 @@ static int row_shown(int kind)
 		return 1;
 	case SET_PSP_EMULATOR: /* an image with standalone PPSSPP (psp_sa.h) */
 		return pp_psp_sa_available();
+	case SET_GRAPHICS_BACKEND:
+		return 1;
 	case SET_GAME_VIDEO: case SET_GAME_VIDEO_AUDIO:
 		return 1;
 	case SET_GAME_LIST: /* a theme with Flip, its pack read (flip.h) */
@@ -823,7 +825,7 @@ static void log_settings_rows(void)
 		{ SET_BUTTON_SOUNDS, "button-sounds" }, { SET_SCREENSAVER_SOUND, "screensaver-sound" }, { SET_SCREENSAVER, "screensaver" },
 		{ SET_BRIGHTNESS, "brightness" }, { SET_SCREEN_OFF, "screen-off" }, { SET_SLEEP_AFTER, "sleep-after" },
 		{ SET_SLEEP_POWEROFF, "auto-off" }, { SET_POWER_BUTTON, "power-button" }, { SET_RESUME_GAME, "resume-game" },
-		{ SET_GAME_SWITCHER, "game-switcher" }, { SET_FOCUS, "focus" }, { SET_PSP_EMULATOR, "psp-emulator" },
+		{ SET_GAME_SWITCHER, "game-switcher" }, { SET_FOCUS, "focus" }, { SET_PSP_EMULATOR, "psp-emulator" }, { SET_GRAPHICS_BACKEND, "graphics-backend" },
 		{ SET_CLOCK, "clock" }, { SET_TIME_ZONE, "time-zone" }, { ROW_TIME_AUTO, "time-auto" }, { SET_DIAG_LOGS, "diag-logs" },
 		{ SET_GAME_VIDEO, "game-video" }, { SET_GAME_VIDEO_AUDIO, "game-video-audio" }, { SET_MENU_CONTROLS, "menu-controls" }, { SET_THEME, "theme" },
 		{ SET_GAME_LIST, "game-list" },

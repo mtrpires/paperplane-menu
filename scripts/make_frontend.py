@@ -139,6 +139,7 @@ CHIPS = {
         "binary": "out/device/pp-menu", "media": "out/device/pp-media", "themec": "out/device/ppthemec",
         "scrape": "out/device/pp-scrape",
         "raproxy": "out/device/pp-raproxy",
+        "portmouse": "out/device/pp-portmouse",
         "retroarch": "out/retroarch", "cores": "out/cores",
         "overlay": None,
         "headers": ["src/chip/rk3326/kernel_rk3326_mainline.h", "src/chip/mainline/kernel_mainline.h"],
@@ -154,6 +155,7 @@ CHIPS = {
         "binary": "out/device-h700/pp-menu", "media": "out/device-h700/pp-media", "themec": "out/device-h700/ppthemec",
         "scrape": "out/device-h700/pp-scrape",
         "raproxy": "out/device-h700/pp-raproxy",
+        "portmouse": "out/device-h700/pp-portmouse",
         "retroarch": "out/h700-retroarch", "cores": "out/h700-cores",
         "overlay": "frontend/h700/overlay",
         "headers": ["src/chip/h700/kernel_h700_mainline.h", "src/chip/mainline/kernel_mainline.h"],
@@ -190,7 +192,7 @@ CHIPS = {
 # bin/ppthemec: the theme converter (tools/themec), for community themes (/frontend/paperplane/bin/ppthemec).
 # bin/pp-scrape: the scraper (src/scrape/pp_scrape.c), Settings > Apps > Scraper (/frontend/paperplane/bin/pp-scrape).
 # bin/pp-raproxy: RetroAchievements' helper (src/raproxy/pp_raproxy.c), Settings > Apps > RetroAchievements.
-EXECUTABLE = ("pp-menu", "pp-media", "retroarch", "bin/ppthemec", "bin/pp-scrape", "bin/pp-raproxy")
+EXECUTABLE = ("pp-menu", "pp-media", "retroarch", "bin/ppthemec", "bin/pp-scrape", "bin/pp-raproxy", "bin/pp-portmouse")
 
 
 def aarch64_elf_bytes(head):
@@ -354,7 +356,8 @@ def pack(chip, args, cfg=None, pins=None):
         bad = buildstamp.problems(buildstamp.frontend_outputs(chip, args.no_assets), without)
         bad += buildstamp.skew_files([("pp-menu", c["binary"]), ("pp-media", c["media"]), ("bin/ppthemec", c["themec"]),
                                       ("bin/pp-scrape", c["scrape"]),
-                                      ("bin/pp-raproxy", c["raproxy"])])
+                                      ("bin/pp-raproxy", c["raproxy"]),
+                                      ("bin/pp-portmouse", c["portmouse"])])
         if bad:
             fail("not packed:\n  " + "\n  ".join(bad) + "\n(scripts/frontend.sh build none builds every stale part "
                  "first)")
@@ -364,7 +367,7 @@ def pack(chip, args, cfg=None, pins=None):
     ra_dir = c["retroarch"]
     files = {"pp-menu": c["binary"], "pp-media": c["media"], "retroarch": os.path.join(ra_dir, "retroarch"),
              "retroarch-defaults.cfg": os.path.join(ra_dir, "retroarch-defaults.cfg"), "bin/ppthemec": c["themec"],
-             "bin/pp-scrape": c["scrape"], "bin/pp-raproxy": c["raproxy"]}
+             "bin/pp-scrape": c["scrape"], "bin/pp-raproxy": c["raproxy"], "bin/pp-portmouse": c["portmouse"]}
     files.update({"cores/" + n: os.path.join(c["cores"], n) for n in cores})
     files.update(shader_files())
     if not args.no_assets:

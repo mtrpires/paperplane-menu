@@ -1039,11 +1039,18 @@ static void take_display_back(void)
 		int rc = pp_display_take_back(g_display, why, sizeof why);
 		pp_log_event("display_check", "path=kms %s ms=%llu", why, (unsigned long long)(pp_now_ms() - t0));
 		if (rc == 0) { g_prev_valid = 0; return; }
-		/* Not the menu's buffer on screen. One more try after a short wait, then fall back to fb0. */
-		usleep(50000);
-		rc = pp_display_take_back(g_display, why, sizeof why);
-		pp_log_event("display_check", "path=kms retry %s", why);
-		if (rc == 0) { g_prev_valid = 0; return; }
+		/* Not the menu's buffer on screen (e.g. a port still releasing DRM master).
+		 * Retry up to 30 x 50 ms (1.5 s) before falling back to fb0. */
+		for (int attempt = 1; attempt <= 30; attempt++) {
+			usleep(50000);
+			rc = pp_display_take_back(g_display, why, sizeof why);
+			if (rc == 0) {
+				pp_log_event("display_check", "path=kms retry=%d ms=%llu %s", attempt, (unsigned long long)(pp_now_ms() - t0), why);
+				g_prev_valid = 0;
+				return;
+			}
+		}
+		pp_log_event("display_check", "path=kms retry=30 failed ms=%llu %s", (unsigned long long)(pp_now_ms() - t0), why);
 		hdmi_lost_kms(); /* fb0 is the panel's: the panel's size again */
 		pp_display_close(g_display);
 		g_display = NULL;
@@ -1808,6 +1815,8 @@ static const char *write_runtime_cfg(const struct pp_system *sys)
 	 * With the built-in mounting nothing is written. */
 	if (g_rot180 != pp_chip->rot180)
 		n += snprintf(text + n, sizeof text - (size_t)n, "video_rotation = \"%d\"\n", g_rot180 ? 2 : 0);
+	if (g_set.graphics_backend == PP_GFX_VULKAN)
+		n += snprintf(text + n, sizeof text - (size_t)n, "video_driver = \"vulkan\"\nvideo_context_driver = \"khr_display\"\nvideo_shader_enable = \"false\"\n");
 	/* A device with Bluetooth (bt.h PP_BT_PORT_MAP): the device's gamepad and the first controller both player 1 at
 	 * every launch, whether a controller is connected now or comes later (PP_RA_PORT_MAP in the game's environment),
 	 * and every player's device steers RetroArch's menu (upstream's all_users_control_menu; its default is false).
@@ -1882,7 +1891,7 @@ static char **game_environment(void)
 #endif
 	size_t n = 0;
 	while (environ[n]) n++;
-	char **env = calloc(n + 11 + SC_ENV, sizeof *env);
+	char **env = calloc(n + 13 + SC_ENV, sizeof *env);
 	if (!env) return environ;
 	size_t k = 0;
 	for (size_t i = 0; i < n; i++) {
@@ -1899,12 +1908,19 @@ static char **game_environment(void)
 		if (!strncmp(environ[i], "PP_FADE_IN_MS=", 14)) continue;
 		if (!strncmp(environ[i], "PP_FRESH_START=", 15)) continue;
 		if (!strncmp(environ[i], "PP_TURN_LOG=", 12)) continue;
+		if (!strncmp(environ[i], "PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=", 34) || !strncmp(environ[i], "PP_VULKAN=", 10)) continue;
 		env[k++] = environ[i];
 	}
 	/* Test boots only: RetroArch's turn timing drains the GPU twice a frame. */
 	if (g_display && pp_display_scanout(g_display)->turn && pp_testlog) env[k++] = (char *)"PP_TURN_LOG=1";
 	if (g_fresh_start || pp_chv_game_hardcore()) env[k++] = (char *)"PP_FRESH_START=1"; /* standalone PPSSPP's (g_fresh_start) */
 	if (g_fade_in) env[k++] = (char *)"PP_FADE_IN_MS=" PP_GAME_FADE_IN_MS;
+	if (g_set.graphics_backend == PP_GFX_VULKAN) {
+		env[k++] = (char *)"PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1";
+		env[k++] = (char *)"PP_VULKAN=1";
+	} else {
+		env[k++] = (char *)"PP_VULKAN=0";
+	}
 	if (g_pad_shared) env[k++] = (char *)"PP_RA_PORT_MAP=" PP_BT_PORT_MAP; /* player 1 shared (bt.h) */
 	if (with_ld) env[k++] = ld;
 	env[k++] = tz;
@@ -3325,7 +3341,10 @@ static void run_game(const struct pp_launch_req *req)
 		pid_t group = g_game_group;
 		pp_ports_group_end(group, stop_asked != 0); /* gone before the display is taken back (ports.h) */
 		g_game_group = 0;
-		if (port) pp_ports_mounts_after(group);
+		if (port) {
+			pp_ports_mouse_stop();
+			pp_ports_mounts_after(group);
+		}
 	}
 
 	uint64_t t_exit = pp_now_ms();

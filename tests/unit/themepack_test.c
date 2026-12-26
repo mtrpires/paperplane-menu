@@ -136,7 +136,7 @@ void test_themepack(void)
 				for (int k = 0; k < 2; k++) {
 					const char *sys = pp_systems[s].folder;
 					snprintf(name, sizeof name, pics[k], sys);
-					CHECK_EQ(tp_find(&p, name) != NULL, row || (strcmp(sys, "ARCADE") && strcmp(sys, "NEOGEO")));
+					CHECK(tp_find(&p, name) != NULL);
 				}
 			tp_close(&p);
 		}

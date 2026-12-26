@@ -18,6 +18,8 @@ enum pp_clock { CLOCK_24 = 0, CLOCK_12 = 1, CLOCK_OFF = 2 };
 /* Settings > PSP emulator: "Standalone" (PPSSPP's own program, src/features/psp_sa.h; the default) or "RetroArch"
  * (PPSSPP's libretro core). An image without the program hides the row and runs PSP games in RetroArch. */
 enum pp_psp_emulator { PSP_RETROARCH = 0, PSP_STANDALONE = 1 };
+/* Settings > Graphics backend: OpenGL ES (default) or experimental PanVK Vulkan 1.3 (beta). */
+enum pp_gfx_backend { PP_GFX_GLES = 0, PP_GFX_VULKAN = 1 };
 /* Settings > Update channel: which signed index Update's check over the network reads (update_screen.h): Stable (the
  * default) or Beta. Shown only where that check can run. */
 enum pp_update_channel { PP_UPDATE_STABLE = 0, PP_UPDATE_BETA = 1 };
@@ -68,6 +70,7 @@ struct pp_settings {
 	int button_sounds;    /* "Button sounds": 1 on (the default). A sound for a move, A, B and a list's end
 	                         (uisound.h); 0: the menu never opens the sound device for them */
 	int psp_emulator;     /* enum pp_psp_emulator: "PSP emulator", what runs a PSP game (psp_sa.h) */
+	int graphics_backend; /* enum pp_gfx_backend: "Graphics backend" (gles default | vulkan beta) */
 	int diag_choice;      /* "Diagnostic logs": -1 not chosen (the default), 0 off, 1 on; see pp_settings_diag_on */
 	int language;         /* "Language": enum pp_lang (lang.h), English by default */
 	int screensaver_s;    /* "Screensaver delay": 0 Off; 1 m, 2 m (the default), 5 m or 10 m with no key before the game
@@ -141,7 +144,7 @@ enum pp_setting_id {
 	SET_GAME_SWITCHER, SET_PSP_EMULATOR, SET_CLOCK, SET_TIME_ZONE, SET_GAME_VIDEO, SET_GAME_VIDEO_AUDIO, SET_THEME, SET_BACKGROUND, SET_ACCENT, SET_FONT,
 	SET_TEXT_SIZE,
 	SET_BUTTON_SOUNDS, SET_DIAG_LOGS, SET_LANGUAGE, SET_SCREENSAVER_SOUND, SET_SCREENSAVER, SET_GAME_LIST, SET_UPDATE_CHANNEL,
-	SET_FOCUS, SET_MENU_CONTROLS, SET_COUNT
+	SET_FOCUS, SET_MENU_CONTROLS, SET_GRAPHICS_BACKEND, SET_COUNT
 };
 /* The label and the value as shown, in the language in force (lang.h); for example "1 m". The time zone's shows its
  * offset now (tz.h); the language's is its own name. */

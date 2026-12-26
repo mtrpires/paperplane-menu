@@ -111,6 +111,13 @@ struct drm_mode_get_property {
 #define PP_DRM_MODE_OBJECT_PLANE 0xeeeeeeeeu
 #define PP_DRM_CLIENT_CAP_UNIVERSAL_PLANES 2
 #define PP_DRM_PLANE_OVERLAY 0 /* the "type" property's value */
+#define PP_DRM_PLANE_CURSOR  2
+#define PP_DRM_MODE_CURSOR_BO 0x01
+struct drm_mode_cursor {
+	uint32_t flags, crtc_id, handle;
+	int32_t x, y;
+	uint32_t width, height;
+};
 struct drm_set_client_cap { uint64_t capability, value; };
 struct drm_mode_get_plane_res { uint64_t plane_id_ptr; uint32_t count_planes; };
 struct drm_mode_get_plane {
@@ -144,6 +151,7 @@ struct drm_gem_close { uint32_t handle, pad; };
 #define DRM_MODE_TYPE_PREFERRED     (1 << 3)
 #define DRM_IOCTL_MODE_GETRESOURCES _IOWR('d', 0xA0, struct drm_mode_card_res)
 #define DRM_IOCTL_MODE_SETCRTC      _IOWR('d', 0xA2, struct drm_mode_crtc)
+#define DRM_IOCTL_MODE_CURSOR       _IOWR('d', 0xA3, struct drm_mode_cursor)
 #define DRM_IOCTL_MODE_GETENCODER   _IOWR('d', 0xA6, struct drm_mode_get_encoder)
 #define DRM_IOCTL_MODE_GETCONNECTOR _IOWR('d', 0xA7, struct drm_mode_get_connector)
 #define DRM_IOCTL_MODE_ADDFB        _IOWR('d', 0xAE, struct drm_mode_fb_cmd)

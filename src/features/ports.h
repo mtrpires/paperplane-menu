@@ -121,6 +121,7 @@ void pp_ports_group_end(pid_t group, int stopped);
 void pp_ports_mounts_before(void);
 void pp_ports_mounts_after(pid_t group);
 void pp_ports_mounts_exit(void);
+void pp_ports_mouse_stop(void);
 
 /* Roms/PORTS/PortMaster.sh: 1 missing, 0 there (or no Python or installer on this image), -1 not
  * looked at yet (the card not ready). The Settings row "Install PortMaster" shows while it is 1, on an

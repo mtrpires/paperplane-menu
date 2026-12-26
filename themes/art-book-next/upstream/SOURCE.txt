@@ -14,3 +14,8 @@ The fonts in _inc/fonts: SIL Open Font License 1.1 (../OFL-ChangaOne.txt, ../OFL
 What is here: only the files scripts/build_theme.py reads (themes/art-book-next.json "inputs", each with
 its SHA-256), unchanged, and upstream's README.md for its licence and credits. Nothing here is run.
 A build without the theme: PP_ART_BOOK_NEXT=0 sh scripts/frontend.sh build ....
+
+Local R36S additions (not from upstream): _inc/systems/artwork/arcade.png and neogeo.png (custom 16-bit pixel art
+generated with Gemini/Nano Banana, masked identically to snes.png), _inc/systems/logos/arcade.svg (original chunky 8-bit
+retro pixelated ARCADE vector wordmark). _inc/systems/logos/neogeo.svg is the official monochrome NEO•GEO logo
+from upstream anthonycaccese/art-book-next-es-de (CC BY-NC-SA 2.0).

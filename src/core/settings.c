@@ -55,6 +55,7 @@ void pp_settings_defaults(struct pp_settings *s)
 	s->button_sounds = 1;
 	s->menu_controls = 1;
 	s->psp_emulator = PSP_STANDALONE;
+	s->graphics_backend = PP_GFX_GLES;
 	s->diag_choice = -1;
 	s->language = PP_LANG_EN;
 	s->screensaver_s = 120;
@@ -253,6 +254,9 @@ static int parse_line(struct pp_settings *s, char *line)
 	} else if (!strcmp(k, "psp_emulator")) {
 		if (is_word(v, "retroarch")) s->psp_emulator = PSP_RETROARCH;
 		else if (is_word(v, "standalone")) s->psp_emulator = PSP_STANDALONE;
+	} else if (!strcmp(k, "graphics_backend")) {
+		if (is_word(v, "gles")) s->graphics_backend = PP_GFX_GLES;
+		else if (is_word(v, "vulkan")) s->graphics_backend = PP_GFX_VULKAN;
 	} else if (!strcmp(k, "language")) {
 		for (int i = 0; i < PP_LANG_COUNT; i++) {
 			if (is_word(v, pp_langs[i].code)) {
@@ -315,7 +319,7 @@ int pp_settings_format(const struct pp_settings *s, char *out, size_t len)
 		"volume=%d\nbrightness=%d\nscreen_off_s=%d\nsleep_after_s=%d\nsleep_poweroff_s=%d\npower_button=%s\n"
 		"clock=%s\ntime_zone=%s\ngame_video=%s\ngame_video_audio=%s\ntheme=%s\nbackground=%s\naccent=%s\nfont=%s\ntext_size=%s\nresume_game=%s\n"
 		"game_switcher=%s\nbutton_sounds=%s\npsp_emulator=%s\n%s%s%slanguage=%s\nscreensaver_s=%d\n"
-		"screensaver_sound=%d\n%s%s%sbt_volume=%d\nupdate_channel=%s\nfocus=%s\nmenu_controls=%s\n",
+		"screensaver_sound=%d\n%s%s%sbt_volume=%d\nupdate_channel=%s\nfocus=%s\nmenu_controls=%s\n%s",
 		s->volume, s->brightness, s->screen_off_s, s->sleep_after_s, s->sleep_poweroff_s,
 		s->power_button == PWR_OFF_NOW ? "off" : "ask", clock[s->clock >= 0 && s->clock <= 2 ? s->clock : 0],
 		pp_zones[s->time_zone >= 0 && s->time_zone < pp_zone_count ? s->time_zone : pp_zone_utc()].id, s->game_video ? "on" : "off", s->game_video_audio ? "on" : "off",
@@ -329,7 +333,7 @@ int pp_settings_format(const struct pp_settings *s, char *out, size_t len)
 		pp_langs[s->language >= 0 && s->language < PP_LANG_COUNT ? s->language : PP_LANG_EN].code, s->screensaver_s,
 		s->screensaver_sound, s->game_list >= 0 ? "game_list=" : "", s->game_list < 0 ? "" : s->game_list == PP_GAME_LIST_FLIP ? "flip" : "shelf",
 		s->game_list >= 0 ? "\n" : "", s->bt_volume,
-		s->update_channel == PP_UPDATE_BETA ? "beta" : "stable", s->focus[0] ? s->focus : "off", s->menu_controls ? "on" : "off");
+		s->update_channel == PP_UPDATE_BETA ? "beta" : "stable", s->focus[0] ? s->focus : "off", s->menu_controls ? "on" : "off", s->graphics_backend == PP_GFX_VULKAN ? "graphics_backend=vulkan\n" : "");
 	if (n < 0 || (size_t)n >= len) return -1;
 	/* The theme's own roles and body font, once known, for a theme other than Hangar. */
 	if (!pp_theme_is_hangar(s->theme) && s->theme_roles_ok) {
@@ -365,6 +369,7 @@ const char *pp_setting_label(enum pp_setting_id id)
 		N_("Update channel"),
 		N_("One-console mode"),
 		N_("Show menu controls"),
+		N_("Graphics backend"),
 	};
 	return id < SET_COUNT ? pp_tr(labels[id]) : "";
 }
@@ -512,6 +517,7 @@ void pp_setting_value(const struct pp_settings *s, enum pp_setting_id id, char *
 	case SET_RESUME_GAME: snprintf(out, len, "%s", s->resume_game ? T("On") : T("Off")); break;
 	case SET_GAME_SWITCHER: snprintf(out, len, "%s", s->game_switcher ? T("On") : T("Off")); break;
 	case SET_PSP_EMULATOR: snprintf(out, len, "%s", s->psp_emulator == PSP_STANDALONE ? T("Standalone") : "RetroArch"); break;
+	case SET_GRAPHICS_BACKEND: snprintf(out, len, "%s", s->graphics_backend == PP_GFX_VULKAN ? T("Vulkan (beta)") : "OpenGL ES"); break;
 	case SET_BUTTON_SOUNDS: snprintf(out, len, "%s", s->button_sounds ? T("On") : T("Off")); break;
 	case SET_SCREENSAVER_SOUND:
 		if (s->screensaver_sound) snprintf(out, len, "%d", s->screensaver_sound);
@@ -604,6 +610,7 @@ static int *word_of(struct pp_settings *s, enum pp_setting_id id, int *n, int *f
 	switch (id) {
 	case SET_POWER_BUTTON: return &s->power_button;
 	case SET_PSP_EMULATOR: return &s->psp_emulator;
+	case SET_GRAPHICS_BACKEND: return &s->graphics_backend;
 	case SET_UPDATE_CHANNEL: return &s->update_channel;
 	case SET_TEXT_SIZE: return &s->text_size;
 	case SET_CLOCK: *n = 3; return &s->clock;

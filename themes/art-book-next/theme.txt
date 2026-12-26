@@ -120,6 +120,8 @@ home.art.WSC = art/wonderswancolor.png
 home.art.WS = art/wonderswan.png
 home.art.SUPA = art/supervision.png
 home.art.PKM = art/pokemini.png
+home.art.ARCADE = art/arcade.png
+home.art.NEOGEO = art/neogeo.png
 home.art.PICO8 = art/pico8.png
 home.art.PORTS = art/ports.png
 home.art._settings = art/tools.png
@@ -147,6 +149,8 @@ home.logo.WSC = logos/wonderswancolor.png
 home.logo.WS = logos/wonderswan.png
 home.logo.SUPA = logos/supervision.png
 home.logo.PKM = logos/pokemini.png
+home.logo.ARCADE = logos/arcade.png
+home.logo.NEOGEO = logos/neogeo.png
 home.logo.PICO8 = logos/pico8.png
 home.logo.PORTS = logos/ports.png
 

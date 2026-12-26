@@ -716,6 +716,20 @@ void test_settings_psp_emulator(void)
 	pp_settings_defaults(&t);
 	parse(&t, "volume=3\npsp_emulator=\n"); /* the line damaged: the default, as any setting's bad line */
 	CHECK_EQ(t.psp_emulator, PSP_STANDALONE);
+	/* Settings > Graphics backend: OpenGL ES by default (omitted when saved), Vulkan (beta) when chosen. */
+	CHECK_EQ(s.graphics_backend, PP_GFX_GLES);
+	CHECK_STR(pp_setting_label(SET_GRAPHICS_BACKEND), "Graphics backend");
+	pp_setting_value(&s, SET_GRAPHICS_BACKEND, v, sizeof v); CHECK_STR(v, "OpenGL ES");
+	CHECK(pp_setting_step(&s, SET_GRAPHICS_BACKEND, 1)); CHECK_EQ(s.graphics_backend, PP_GFX_VULKAN);
+	pp_setting_value(&s, SET_GRAPHICS_BACKEND, v, sizeof v); CHECK_STR(v, "Vulkan (beta)");
+	n = pp_settings_format(&s, buf, sizeof buf);
+	CHECK(n > 0 && strstr(buf, "graphics_backend=vulkan\n"));
+	pp_settings_defaults(&t); parse(&t, buf);
+	CHECK_EQ(t.graphics_backend, PP_GFX_VULKAN);
+	CHECK(pp_setting_step(&t, SET_GRAPHICS_BACKEND, -1)); CHECK_EQ(t.graphics_backend, PP_GFX_GLES);
+	n = pp_settings_format(&t, buf, sizeof buf);
+	CHECK(n > 0 && !strstr(buf, "graphics_backend="));
+
 }
 
 /* Sleep delay while Screen off delay is Never: shown as a dimmed Never and not stepped, its own value kept for when

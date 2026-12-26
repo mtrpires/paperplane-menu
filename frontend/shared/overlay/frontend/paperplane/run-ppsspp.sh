@@ -51,6 +51,11 @@ log "start game=$game"
 # A start cut off by a power-off leaves OpenGL listed as failed, and the next start would not try it.
 rm -f "$SYS/FailedGraphicsBackends.txt"
 # Empty is written again too: a power cut before a new file's delayed write-back leaves it empty on FAT.
+if [ "${PP_VULKAN:-0}" = 1 ]; then
+  GFX_BACKEND="3 (VULKAN)"
+else
+  GFX_BACKEND="0 (OPENGL)"
+fi
 if [ ! -s "$SYS/ppsspp.ini" ]; then
   cat > "$SYS/ppsspp.ini" <<EOF
 [General]
@@ -66,7 +71,7 @@ UIScaleFactor = -3
 CPUCore = 1
 FastMemoryAccess = True
 [Graphics]
-GraphicsBackend = 0 (OPENGL)
+GraphicsBackend = $GFX_BACKEND
 FullScreen = True
 InternalResolution = 1
 FrameSkip = 1
@@ -88,6 +93,16 @@ EOF
   # ppsspp.ini (src/features/cheevos.h) without their [Achievements] line, already above.
   [ -f "$RUN/ppsspp-achievements" ] && sed 1d "$RUN/ppsspp-achievements" >> "$SYS/ppsspp.ini"
   log "wrote ppsspp.ini"
+else
+  if [ "${PP_VULKAN:-0}" = 1 ]; then
+    if grep -q "^GraphicsBackend =" "$SYS/ppsspp.ini"; then
+      sed -i "s/^GraphicsBackend =.*/GraphicsBackend = 3 (VULKAN)/" "$SYS/ppsspp.ini"
+    else
+      sed -i "/^\[Graphics\]/a GraphicsBackend = 3 (VULKAN)" "$SYS/ppsspp.ini"
+    fi
+  elif grep -q "^GraphicsBackend = 3 (VULKAN)" "$SYS/ppsspp.ini"; then
+    sed -i "s/^GraphicsBackend =.*/GraphicsBackend = 0 (OPENGL)/" "$SYS/ppsspp.ini"
+  fi
 fi
 rm -f "$BEAT" "$WD"
 export PP_PSP_BEAT="$BEAT" SDL_VIDEO_DRIVER=kmsdrm SDL_AUDIO_DRIVER=alsa

@@ -21,3 +21,6 @@ Fonts (in the packs): pre-drawn glyphs of
 - VT323, Copyright 2011, The VT323 Project Authors (peter.hull@oikoi.com), SIL Open Font License 1.1: OFL-VT323.txt
 - Noto Sans SC Medium (the Chinese characters of the menu's own texts, cjk-<px>.ppf), Copyright 2014-2021 Adobe
   (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1: OFL-NotoSansSC.txt
+
+The Arcade and Neo Geo console icons (icons-src/arcade.png and neogeo.png) are custom pixel art generated for
+this R36S build with Gemini (Nano Banana), post-processed onto an integer pixel grid to match the sibling icons.

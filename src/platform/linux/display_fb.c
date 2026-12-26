@@ -739,11 +739,45 @@ void pp_display_cover_let_go(struct pp_display *d)
 
 int pp_display_covered(const struct pp_display *d) { return d && d->covered; }
 
+static void clear_cursor_plane(struct pp_display *d)
+{
+	struct drm_mode_cursor cur;
+	memset(&cur, 0, sizeof cur);
+	cur.flags = PP_DRM_MODE_CURSOR_BO;
+	cur.crtc_id = d->crtc_id;
+	(void)ioctl(d->fd, DRM_IOCTL_MODE_CURSOR, &cur);
+
+	struct drm_set_client_cap cap = { PP_DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1 };
+	if (ioctl(d->fd, DRM_IOCTL_SET_CLIENT_CAP, &cap) < 0) return;
+	uint32_t planes[16];
+	struct drm_mode_get_plane_res pr;
+	memset(&pr, 0, sizeof pr);
+	pr.plane_id_ptr = (uint64_t)(uintptr_t)planes;
+	pr.count_planes = 16;
+	if (ioctl(d->fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr) < 0) return;
+	uint32_t n = pr.count_planes < 16 ? pr.count_planes : 16;
+	for (uint32_t i = 0; i < n; i++) {
+		struct drm_mode_get_plane gp;
+		memset(&gp, 0, sizeof gp);
+		gp.plane_id = planes[i];
+		if (ioctl(d->fd, DRM_IOCTL_MODE_GETPLANE, &gp) < 0) continue;
+		if (gp.crtc_id != d->crtc_id || !gp.fb_id) continue;
+		uint64_t type = 0;
+		if (plane_prop(d->fd, planes[i], "type", &type) == 0 && type == PP_DRM_PLANE_CURSOR) {
+			struct drm_mode_set_plane sp;
+			memset(&sp, 0, sizeof sp);
+			sp.plane_id = planes[i];
+			(void)ioctl(d->fd, DRM_IOCTL_MODE_SETPLANE, &sp);
+		}
+	}
+}
+
 int pp_display_take_back(struct pp_display *d, char *report, size_t len)
 {
 	struct drm_mode_crtc before, after;
 	int master = ioctl(d->fd, DRM_IOCTL_SET_MASTER, 0);
 	int master_err = master < 0 ? errno : 0;
+	if (master == 0) clear_cursor_plane(d);
 	memset(&before, 0, sizeof before);
 	before.crtc_id = d->crtc_id;
 	int got = ioctl(d->fd, DRM_IOCTL_MODE_GETCRTC, &before);
