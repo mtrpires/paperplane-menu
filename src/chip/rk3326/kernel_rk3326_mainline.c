@@ -294,7 +294,7 @@ static void ra_cache_log(void)
 	uint64_t t0 = pp_now_ms();
 	static const char *const files[][2] = {
 		{ "gles", "libGLESv2.so.2" }, { "egl", "libEGL.so.1" }, { "gbm", "libgbm.so.1" }, { "glvnd", "libGLdispatch.so.0" },
-		{ "egl_mesa", "libEGL_mesa.so.0" }, { "gallium", "libgallium-26.2.4.so" }, { "dri_gbm", "gbm/dri_gbm.so" },
+		{ "egl_mesa", "libEGL_mesa.so.0" }, { "gallium", "libgallium-26.3.3.so" }, { "dri_gbm", "gbm/dri_gbm.so" },
 		{ "ld", "ld-linux-aarch64.so.1" }, { "c", "libc.so.6" }, { "stdcxx", "libstdc++.so.6" }, { "m", "libm.so.6" },
 		{ "asound", "libasound.so.2" }, { "drm", "libdrm.so.2" }, { "z", "libz.so.1" },
 	};

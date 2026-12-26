@@ -9,7 +9,7 @@
 # "Build"): mesa_ready stops when one is unset.
 . scripts/sdk_env.sh
 TRIXIE_IMG="$(sdk_tag glibc retroarch)"
-# One Mesa for both chips: PaperPlane's packages/mesa/pins.json, install.tarball.sha256 (Mesa 26.2.4 with
+# One Mesa for both chips: PaperPlane's packages/mesa/pins.json, install.tarball.sha256 (Mesa 26.3.3 with
 # PaperPlane's patches, built with glvnd): the Mesa on every chip's root. With glvnd, Mesa installs no
 # EGL or OpenGL ES headers, no egl.pc or glesv2.pc and no libEGL or libGLESv2. The builds add glvnd's run-time
 # libraries (PaperPlane's
@@ -17,11 +17,11 @@ TRIXIE_IMG="$(sdk_tag glibc retroarch)"
 # link names: packages/debian-sets/gl-build-debs.json). Each tree is checked by its listing's SHA-256 (the manifest's
 # tree.listing_sha256), and GLVND_MOUNTS mounts its root at /mesa/glvnd or /mesa/gl-build.
 MESA_TARBALL=${MESA_TARBALL:-}
-MESA_SHA256=be65df5adb1ae8dd8988f23cf608db769cf3e6344c0cc2c3bba38df8a5c0779c
+MESA_SHA256=a4196509855cd493e451048e5c7103601181941b50ad86e4c0c4fa29fe705433
 GLVND_DIR=${GLVND_DIR:-}
-GLVND_LISTING=cc4fddc54f627a548e7462a1d9692dd9d83bd3335eba6704e455a04bfb35408d
+GLVND_LISTING=0bff9951ee1a8e8d03cc63b4929f73a2faa81a7493aaf208c33ee13fe8dfd42a
 GL_BUILD_DIR=${GL_BUILD_DIR:-}
-GL_BUILD_LISTING=43bb79df60dfef912a60532a2a7027e06fe5bf6c4a04e134932ea0092ff341e4
+GL_BUILD_LISTING=fdbb76bb68612d06e266dd51e4d90ff9234d3f69213af10ac819b31ccad05500
 GLVND_MOUNTS="-v $GLVND_DIR/root:/mesa/glvnd:ro -v $GL_BUILD_DIR/root:/mesa/gl-build:ro"
 CPU_RK3326=-mcpu=cortex-a35
 CPU_H700=-mcpu=cortex-a53
