@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "portmouse_logic.h"
+#include "version.h"
 
 #define BITS_PER_L (8 * (int)sizeof(unsigned long))
 #define NLONGS(n) (((n) + BITS_PER_L - 1) / BITS_PER_L)
@@ -176,6 +177,10 @@ static void apply_event(struct pp_pm_state *s, const struct axis_info ax[4], con
 
 int main(int argc, char **argv)
 {
+	if (argc > 1 && !strcmp(argv[1], "--version")) {
+		puts(PP_VERSION_TEXT);
+		return 0;
+	}
 	if (argc < 2) return 2;
 	const char *state_path = argv[1];
 	int ready_fd = argc >= 3 ? atoi(argv[2]) : -1;
