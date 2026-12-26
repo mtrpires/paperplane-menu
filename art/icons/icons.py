@@ -334,6 +334,25 @@ def pkm():
                                       cut(circle(39, 49.5, 3.2))])
 
 
+def arcade():
+    # Upright arcade cabinet: marquee, recessed screen, control deck with stick and buttons, coin door.
+    return [add(poly([(18, 6), (48, 6), (48, 15), (44, 21), (44, 34), (53, 39), (53, 44), (47, 45), (47, 58), (15, 58),
+                      (15, 45), (11, 44), (11, 39), (16, 36), (18, 6)])),
+            cut(rrect(21, 9, 45, 13, 1)),
+            cut(rrect(20, 19, 41, 34, 2)),
+            cut(circle(24, 39.5, 2.2)),
+            cut(circle(34, 40.5, 1.8)), cut(circle(39, 39, 1.8)), cut(circle(44, 40.5, 1.8)),
+            cut(rrect(22, 47, 31, 55, 1)), cut(rrect(34, 47, 40, 55, 1))]
+
+
+def neogeo():
+    # Home arcade stick: wide sloped base, ball-top joystick left, four buttons in an arc right.
+    return [add(rrect(4, 32, 60, 54, 6)),
+            add(capsule(18, 34, 18, 18, 2.8)), add(circle(18, 14, 7.2)),
+            cut(rrect(11, 46, 21, 49, 1)),
+            cut(circle(31, 43, 3.2)), cut(circle(39, 39.5, 3.2)), cut(circle(47, 38.5, 3.2)), cut(circle(53.5, 42, 3.2))]
+
+
 def pico8():
     # A small computer: a monitor with a pixel heart, and a keyboard.
     heart = [".X.X.", "XXXXX", "XXXXX", ".XXX.", "..X.."]
@@ -389,7 +408,7 @@ ICONS = [
     ("GBA", gba), ("GBC", gbc), ("GB", gb), ("SGB", sgb), ("NES", nes), ("SNES", snes), ("N64", n64),
     ("MD", md), ("SMS", sms), ("GG", gg), ("SG1000", sg1000), ("SEGACD", segacd),
     ("32X", x32), ("DC", dc), ("PS", ps), ("PSP", psp), ("PCE", pce), ("NGP", ngp), ("NGPC", ngpc), ("WSC", wsc), ("WS", ws), ("SUPA", supa),
-    ("PKM", pkm),
+    ("PKM", pkm), ("ARCADE", arcade), ("NEOGEO", neogeo),
     ("PICO8", pico8), ("PORTS", ports_icon), ("_settings", settings_icon), ("_fallback", fallback),
 ]
 

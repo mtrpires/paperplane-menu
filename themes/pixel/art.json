@@ -137,6 +137,14 @@
    "from": "icons-src/pokemini.png",
    "to": "art/icons/pokemini.png"
   },
+  "ARCADE": {
+   "from": "menu:ARCADE",
+   "to": "art/icons/arcade.png"
+  },
+  "NEOGEO": {
+   "from": "menu:NEOGEO",
+   "to": "art/icons/neogeo.png"
+  },
   "PICO8": {
    "from": "icons-src/pico8.png",
    "to": "art/icons/pico8.png"

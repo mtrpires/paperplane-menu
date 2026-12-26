@@ -35,7 +35,9 @@ CORES = [("gpsp_libretro.so", "libretro-gpsp"), ("gambatte_libretro.so", "libret
          ("pokemini_libretro.so", "libretro-pokemini"), ("mednafen_wswan_libretro.so", "libretro-beetle-wswan"),
          ("potator_libretro.so", "libretro-potator"),
          ("parallel_n64_libretro.so", "libretro-parallel-n64"), ("flycastvl_libretro.so", "libretro-flycastvl"),
-         ("ppsspp_libretro.so", "libretro-ppsspp")]
+         ("ppsspp_libretro.so", "libretro-ppsspp"),
+         ("mame2003_plus_libretro.so", "libretro-mame2003-plus"),
+         ("fbneo_neogeo_libretro.so", "libretro-fbneo-neogeo")]
 CORE_ORDER = [f for f, _ in CORES]
 CORE_PACKAGE = dict(CORES)
 # The name each core gives RetroArch (retro_get_system_info's library_name): RetroArch looks for the core's own
@@ -48,7 +50,9 @@ CORE_LIBRARY_NAME = {"gpsp_libretro.so": "gpSP", "gambatte_libretro.so": "Gambat
                      "fake08_libretro.so": "fake-08", "pokemini_libretro.so": "PokeMini",
                      "mednafen_wswan_libretro.so": "Beetle WonderSwan", "potator_libretro.so": "Potator",
                      "parallel_n64_libretro.so": "ParaLLEl N64", "flycastvl_libretro.so": "Flycast",
-                     "ppsspp_libretro.so": "PPSSPP"}
+                     "ppsspp_libretro.so": "PPSSPP",
+                     "mame2003_plus_libretro.so": "MAME 2003-Plus",
+                     "fbneo_neogeo_libretro.so": "FinalBurn Neo (neogeo subset)"}
 # A core's files for RetroArch's system folder, from its package: the archive, staged into the chip's SYSTEM_OUT, whose
 # files the packer puts under system/ (/frontend/paperplane/system on the image; the menu's systems.c pp_system_dir).
 SYSTEM_FILES = {"ppsspp_libretro.so": "ppsspp-system.tar"}

@@ -30,4 +30,18 @@ void test_systems(void)
 	CHECK_EQ(ws->flags | supa->flags, 0u);
 	/* Right after WonderSwan Color, in that order. */
 	CHECK(ws == wsc + 1 && supa == ws + 1);
+	/* Arcade (MAME 2003-Plus) and Neo Geo (FBNeo neogeo subset): right after PKM, with real titles. */
+	const struct pp_system *pkm = find("PKM"), *arc = find("ARCADE"), *neo = find("NEOGEO");
+	CHECK(pkm && arc && neo);
+	if (pkm && arc && neo) {
+		CHECK_STR(arc->title, "Arcade");
+		CHECK_STR(arc->core, "mame2003_plus_libretro.so");
+		CHECK_EQ(arc->flags, PP_SYS_F_TITLES | PP_SYS_F_NO_CHEEVOS);
+		CHECK(pp_name_visible("game.zip", 0, arc->exts) && !pp_name_visible("game.nes", 0, arc->exts));
+		CHECK_STR(neo->title, "Neo Geo");
+		CHECK_STR(neo->core, "fbneo_neogeo_libretro.so");
+		CHECK_EQ(neo->flags, PP_SYS_F_TITLES);
+		CHECK(pp_name_visible("game.zip", 0, neo->exts) && pp_name_visible("game.7z", 0, neo->exts));
+		CHECK(arc == pkm + 1 && neo == arc + 1);
+	}
 }

@@ -3,7 +3,7 @@
  "source": "Art Book Next for ES-DE, https://github.com/anthonycaccese/art-book-next-es-de (vendored: themes/art-book-next/upstream, PP_ABN_SRC)",
  "tools": {
   "ppthemec": "ppthemec 1",
-  "rsvg-convert": "rsvg-convert version 2.63.0"
+  "rsvg-convert": "rsvg-convert version 2.60.0"
  },
  "inputs": {
   "_inc/fonts/ChangaOne-Italic.ttf": "6a7ca380551345683faeda840cda48426fbedafcec2077c3f74575890e52726c",

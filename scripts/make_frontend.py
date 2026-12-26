@@ -276,6 +276,8 @@ NONCOMMERCIAL_CORES = {
     "picodrive_libretro.so": "the PicoDrive core: its licence forbids sale and commercial use",
     "parallel_n64_libretro.so": "the ParaLLEl N64 core: its Angrylion RDP has no licence, so it is treated as "
                                 "non-commercial",
+    "mame2003_plus_libretro.so": "the MAME 2003-Plus core: its licence allows non-commercial use only",
+    "fbneo_neogeo_libretro.so": "the FinalBurn Neo core (Neo Geo subset): its licence allows non-commercial use only",
 }
 NONCOMMERCIAL_THEMES = {
     "art-book-next": "the Art Book Next theme (themes/art-book-next/, and its preview in theme-previews/): its art is "

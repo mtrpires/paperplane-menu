@@ -30,6 +30,7 @@ SYSTEMS = [("GBA", "gba"), ("GBC", "gbc"), ("GB", "gb"), ("SGB", "sgb"), ("NES",
            ("MD", "megadrive"), ("SMS", "mastersystem"), ("GG", "gamegear"), ("SG1000", "sg-1000"), ("SEGACD", "segacd"),
            ("32X", "sega32x"), ("DC", "dreamcast"), ("PS", "psx"), ("PSP", "psp"), ("PCE", "pcengine"), ("NGP", "ngp"),
            ("NGPC", "ngpc"), ("WSC", "wonderswancolor"), ("WS", "wonderswan"), ("SUPA", "supervision"), ("PKM", "pokemini"),
+           ("ARCADE", "arcade"), ("NEOGEO", "neogeo"),
            ("PICO8", "pico8"), ("PORTS", "ports")]
 # --light: the systems with a picture (the others show the theme's own background).
 LIGHT = ("GBA", "GB", "NES", "SNES", "PS", "MD")

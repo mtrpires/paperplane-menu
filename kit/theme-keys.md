@@ -327,6 +327,8 @@ The system keys `<SYS>`, `<KEY>`, `<SYSTEM>` and `<ENTRY>` take, each system's n
 | `WS` | WS | `wonderswan` |
 | `SUPA` | Watara SV | `supervision` |
 | `PKM` | Pokémon Mini | `pokemini` |
+| `ARCADE` | Arcade | `arcade` |
+| `NEOGEO` | Neo Geo | `neogeo` |
 | `PICO8` | PICO-8 (fake-08) | `pico8` |
 | `PORTS` | Ports | `ports` |
 

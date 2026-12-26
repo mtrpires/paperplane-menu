@@ -30,7 +30,9 @@ SYSTEMS = [
     ("NGP", "ngp", "handheld"), ("NGPC", "ngpc", "handheld"), ("WSC", "wonderswancolor", "handheld"),
     ("WS", "wonderswan", "handheld"), ("SUPA", "supervision", "handheld"), ("PKM", "pokemini", "handheld"),
     ("PICO8", "pico8", "cube"), ("PORTS", "ports", "stick"),
+    ("ARCADE", "arcade", "stick"), ("NEOGEO", "neogeo", "stick"),
 ]
+HUES = 25  # steps round the colour wheel; the systems after the first 25 start it again
 
 
 def png(w, h, rows, alpha):
@@ -159,7 +161,7 @@ def main():
     write(os.path.join(HERE, "art", "bg", "plain.png"), png(BG_W, BG_H, background(0.08), False))
     icons = {}
     for i, (key, name, shape) in enumerate(SYSTEMS):
-        write(os.path.join(HERE, "art", "bg", name + ".png"), png(BG_W, BG_H, background(i / len(SYSTEMS)), False))
+        write(os.path.join(HERE, "art", "bg", name + ".png"), png(BG_W, BG_H, background(i / HUES), False))
         if shape not in icons:
             icons[shape] = png(ICON, ICON, icon(SHAPES[shape]), True)
         write(os.path.join(HERE, "art", "icons", key.lower() + ".png"), icons[shape])

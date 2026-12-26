@@ -253,7 +253,8 @@ CORES = chip_cores("rk3326")  # stand-in core files, one per core of the chip's 
 # One folder per system of the chip's list, in its order, with an extension each accepts (src/core/systems.c).
 EXT = {"GBA": "gba", "GBC": "gbc", "GB": "gb", "SGB": "gb", "NES": "nes", "SNES": "sfc", "N64": "z64", "MD": "md",
        "SMS": "sms", "GG": "gg", "SG1000": "sg", "SEGACD": "cue", "32X": "32x", "DC": "chd", "PS": "chd", "PSP": "iso",
-       "PCE": "pce", "NGP": "ngp", "NGPC": "ngc", "WSC": "wsc", "WS": "ws", "SUPA": "sv", "PKM": "min", "PICO8": "p8"}
+       "PCE": "pce", "NGP": "ngp", "NGPC": "ngc", "WSC": "wsc", "WS": "ws", "SUPA": "sv", "PKM": "min",
+       "ARCADE": "zip", "NEOGEO": "zip", "PICO8": "p8"}
 # The game systems of the chip's list. Ports (last on it since Linux 7.2) shows only with a script in Roms/PORTS, which
 # these cards do not have: tests/test_rk3326_ports.py and test_ports.py have Ports.
 SYSTEMS = {s: EXT[s] for s in chip_systems("rk3326") if s != "PORTS"}
@@ -2345,12 +2346,12 @@ class TestIconsGridAndAccents(Base):
         cases = [
             ("press RIGHT\n", "GBC"),
             ("press LEFT\npress LEFT\n", "PICO8"),          # round from the first to Settings, then back one
-            # 24 systems and Settings (rk3326): rows 0-3, ..., 20-23, 24.
+            # 26 systems and Settings (rk3326): rows 0-3, ..., 20-23, 24-26.
             ("press UP\npress UP\n", "WS"),                 # round to the last row (24), then up a row (20)
             ("press DOWN\npress DOWN\npress RIGHT\n", "GG"),
             ("press DOWN\n" * 7 + "press RIGHT\n", "GBC"),  # 4 8 12 16 20 24, round to 0, then 1
-            ("press DOWN\n" * 6 + "press RIGHT\n", "GBA"),  # Right from the last item (24): round to 0
-            ("press R1\npress R1\npress L1\npress RIGHT\n", "DC"),  # 12, 24 (the last), 12, 13
+            ("press DOWN\n" * 6 + "press RIGHT\n" * 3, "GBA"),  # 24, 25, 26, then round to 0
+            ("press R1\npress R1\npress L1\npress RIGHT\n", "DC"),  # 12, 24, 12, 13
             ("press R2\n", "SGB"),                           # next letter: Super Game Boy
             # Held: the press moves, the repeats stop at the start instead of going round (as the list).
             ("press RIGHT\npress RIGHT\ndown LEFT\nsleep 700\nup LEFT\n", "GBA"),
@@ -2367,7 +2368,7 @@ class TestIconsGridAndAccents(Base):
         green = bgr(ACCENTS["green"])
         # 12 is on screen as the first cell of the third row shown (rows 1-3, from item 4).
         self.assertEqual(self.cell_px("p1", 8), green)
-        # 24 (Settings, after 24 systems): rows 4-6, from item 16, so it is the ninth cell.
+        # 24 (Neo Geo, the first item of the last row): rows 4-6, from item 16, so it is the ninth cell.
         self.assertEqual(self.cell_px("p2", 8), green)
         self.assertEqual(self.cell_px("wrap", 0), green)  # Down from it: round to the top row, its column
         self.keep("p2", "83-grid-last-page")
@@ -5243,7 +5244,6 @@ class TestSsh(WifiCase):
         self.assertEqual(self.ssh_calls(), [])
         self.assertNotEqual(self.pixels("on"), self.pixels("at"))
 
-    def test_no_row_without_dropbear(self):
     def test_key_only_hint_omits_password(self):
         d = os.path.join(self.games, "PaperPlane", "ssh")
         os.makedirs(d)
@@ -5276,6 +5276,7 @@ class TestSsh(WifiCase):
         self.assertNotEqual(self.pixels("nokey_on"), self.pixels("key_on"))
         self.assertLess(hint_ink("key_on"), hint_ink("nokey_on"))
 
+    def test_no_row_without_dropbear(self):
         os.remove(self.dropbear)
         # Network then has Wi-Fi alone; General's Volume (its first row): Right there changes it, no ppssh call.
         r = self.go("waitall\npress START\npress R1\npress R1\npress DOWN\npress L1\npress L1\npress RIGHT\n"
@@ -5633,12 +5634,12 @@ class TestNetappScreens(NetappsCase):
         settings_file(self.games, "text_size=large\n")
         self.run_ok(to_ts + "waitlog tailscale_hint_host form=ssh-short\nsnap short\n")
         self.keep("short", "122b-settings-tailscale-hint-ssh-large")
-
         # Normal text with authorized_keys present: address alone, no password.
         settings_file(self.games, "text_size=normal\n")
         with open(os.path.join(self.games, "PaperPlane", "ssh", "authorized_keys"), "w") as fh:
             fh.write("ssh-ed25519 AAAA test\n")
         self.run_ok(to_ts + "waitlog tailscale_hint_host form=ssh-short\n")
+
     def test_tailscale_switch_and_wifi_off_offers_the_wifi_screen(self):
         self.run_ok(self.TO_TS + "press A\n" + self.shows(page=0, on=0, line="", rows=1, frows=0) + "snap off\npress RIGHT\n" +
                     self.shows(page=0, on=1, line="Starting...", rows=1, frows=0) + "snap on\n")
@@ -8338,9 +8339,11 @@ class TestSystemLists(unittest.TestCase):
         after WonderSwan Color, Ports (no core) last."""
         rk = self.sl.chip_systems("rk3326")
         self.assertEqual(rk, ["GBA", "GBC", "GB", "SGB", "NES", "SNES", "N64", "MD", "SMS", "GG", "SG1000", "SEGACD",
-                              "32X", "DC", "PS", "PSP", "PCE", "NGP", "NGPC", "WSC", "WS", "SUPA", "PKM", "PICO8", "PORTS"])
+                              "32X", "DC", "PS", "PSP", "PCE", "NGP", "NGPC", "WSC", "WS", "SUPA", "PKM",
+                              "ARCADE", "NEOGEO", "PICO8", "PORTS"])
         cores = dict(self.sl.system_cores())
         self.assertEqual((cores["WS"], cores["SUPA"]), (cores["WSC"], "potator_libretro.so"))
+        self.assertEqual((cores["ARCADE"], cores["NEOGEO"]), ("mame2003_plus_libretro.so", "fbneo_neogeo_libretro.so"))
         self.assertEqual(self.sl.chip_systems("h700"), rk)
         self.assertEqual(self.sl.core_less(), ["PORTS"])
         self.assertEqual(self.sl.chip_cores("h700"), self.sl.chip_cores("rk3326"))

@@ -476,6 +476,8 @@ Notes on the keys:
 | `WS` | WS | `wonderswan` |
 | `SUPA` | Watara SV | `supervision` |
 | `PKM` | Pokémon Mini | `pokemini` |
+| `ARCADE` | Arcade | `arcade` |
+| `NEOGEO` | Neo Geo | `neogeo` |
 | `PICO8` | PICO-8 (fake-08) | `pico8` |
 | `PORTS` | Ports | `ports` |
 <!-- end of generated (systems) -->
@@ -762,6 +764,8 @@ icon.WSC = art/icons/wsc.png
 icon.WS = art/icons/ws.png
 icon.SUPA = art/icons/supa.png
 icon.PKM = art/icons/pkm.png
+icon.ARCADE = art/icons/arcade.png
+icon.NEOGEO = art/icons/neogeo.png
 icon.PICO8 = art/icons/pico8.png
 icon.PORTS = art/icons/ports.png
 icon._settings = art/icons/_settings.png

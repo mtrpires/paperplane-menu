@@ -4,7 +4,7 @@ The PaperPlane menu and its media helper are licensed under GPL-3.0-or-later; se
 keep their own licences. `third_party/pins.json` pins the menu's own sources; PaperPlane's package recipes pin
 RetroArch and the cores.
 
-The Snes9x, PicoDrive and ParaLLEl N64 cores and the Art Book Next theme are for non-commercial use only. They are
+The Snes9x, PicoDrive, ParaLLEl N64, MAME 2003-Plus and FinalBurn Neo cores and the Art Book Next theme are for non-commercial use only. They are
 listed in `NONCOMMERCIAL.txt`; `PP_NONCOMMERCIAL=0` builds without them. Pixel theme's console icons: from Pixel
 Perfect, permission requested (`PP_PIXEL=0` or `PP_NONCOMMERCIAL=0` builds without it).
 
@@ -88,6 +88,8 @@ stay on that user's card. None of them is part of PaperPlane, its images or its 
 | Beetle WonderSwan | GPL-2.0-or-later | https://github.com/libretro/beetle-wswan-libretro |
 | Potator | Unlicense | https://github.com/libretro/potator |
 | ParaLLEl N64 | GPL-2.0; Angrylion RDP: No licence stated | https://github.com/libretro/parallel-n64 |
+| MAME 2003-Plus | MAME licence, non-commercial | https://github.com/libretro/mame2003-plus-libretro |
+| FinalBurn Neo (Neo Geo) | FinalBurn Neo licence, non-commercial | https://github.com/libretro/FBNeo |
 | Flycast VL | GPL-2.0 | https://github.com/libretro/flycast |
 | PPSSPP (master at ad7d2994573f) | GPL-2.0-or-later; with its libkirk (GPL-3.0-or-later), xBRZ (GPL) and aemu_postoffice (GPL-3.0-or-later) the core as built is GPL-3.0-or-later; PSPSDK parts BSD-3-Clause | https://github.com/hrydgard/ppsspp |
 | Code built into PPSSPP: its copy of FFmpeg 3.0.2's parts (`ext/ffmpeg`: decoders, demuxers and frame-dump encoders, without FFmpeg's GPL parts) | LGPL-2.1-or-later | https://github.com/hrydgard/ppsspp |

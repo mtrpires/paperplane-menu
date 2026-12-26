@@ -129,10 +129,14 @@ void test_themepack(void)
 				snprintf(name, sizeof name, pics[0], k ? THM_SETTINGS_KEY : THM_DEFAULT_KEY);
 				CHECK(tp_find(&p, name) != NULL);
 			}
+			/* Each system's own pictures. Art Book Next has none for Arcade and Neo Geo (its artwork is vendored
+			 * unchanged): the artwork view draws _default's and the system's name for them (carousel.c), so there both
+			 * must be missing. */
 			for (int s = 0; s < pp_system_count; s++)
 				for (int k = 0; k < 2; k++) {
-					snprintf(name, sizeof name, pics[k], pp_systems[s].folder);
-					CHECK(tp_find(&p, name) != NULL);
+					const char *sys = pp_systems[s].folder;
+					snprintf(name, sizeof name, pics[k], sys);
+					CHECK_EQ(tp_find(&p, name) != NULL, row || (strcmp(sys, "ARCADE") && strcmp(sys, "NEOGEO")));
 				}
 			tp_close(&p);
 		}

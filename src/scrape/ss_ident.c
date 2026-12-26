@@ -41,6 +41,8 @@ static const struct { const char *folder; int id; const char *ext[6]; int ext_id
 	{ "WS", 45, { 0 }, { 0 } },
 	{ "SUPA", 207, { 0 }, { 0 } },
 	{ "PKM", 211, { 0 }, { 0 } },
+	{ "ARCADE", 75, { 0 }, { 0 } },
+	{ "NEOGEO", 142, { 0 }, { 0 } },
 	{ "PICO8", 234, { 0 }, { 0 } },
 };
 
