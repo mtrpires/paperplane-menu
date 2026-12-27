@@ -82,6 +82,7 @@ struct opts {
 	int overwrite;
 	char region[8];
 	char lang[8];
+	char source[16];   /* "screenscraper" or "libretro" */
 	char systems[400]; /* "all" or folders, comma-separated */
 };
 
@@ -90,6 +91,7 @@ struct opts {
 static struct {
 	char games[512], run[512], scraper[600], jobdir[640], account[640], log[640], wifi_lease[600], net_clock[600];
 	char curl[256], cacert[256], api[256], host[128], softname[64];
+	char lr_raw[256], lr_api[256];
 } P;
 
 static const char *env_or(const char *name, const char *fallback)
@@ -121,6 +123,10 @@ static void paths(void)
 	snprintf(P.cacert, sizeof P.cacert, "%s", TEST_ENV("PP_SS_CACERT", "/etc/ssl/certs/ca-certificates.crt"));
 	snprintf(P.api, sizeof P.api, "%s", TEST_ENV("PP_SS_API", "https://api.screenscraper.fr/api2/"));
 	snprintf(P.host, sizeof P.host, "%s", TEST_ENV("PP_SS_HOST", ""));
+	snprintf(P.lr_raw, sizeof P.lr_raw, "%s", TEST_ENV("PP_SCRAPE_LR_URL", "https://raw.githubusercontent.com/libretro-thumbnails"));
+	snprintf(P.lr_api, sizeof P.lr_api, "%s", TEST_ENV("PP_SCRAPE_LR_API", "https://api.github.com/repos/libretro-thumbnails"));
+	for (size_t n = strlen(P.lr_raw); n > 0 && P.lr_raw[n - 1] == '/'; n--) P.lr_raw[n - 1] = 0;
+	for (size_t n = strlen(P.lr_api); n > 0 && P.lr_api[n - 1] == '/'; n--) P.lr_api[n - 1] = 0;
 	/* softname: PaperPlane and the release's version, so that ScreenScraper can refuse one old version (426) */
 	char rel[2048], ver[48] = "";
 	if (ss_read_small(env_or("PP_PAPERPLANE_RELEASE", "/etc/paperplane-release"), rel, sizeof rel) > 0) {
@@ -1125,6 +1131,645 @@ static char game(struct worker *w, int qi)
 	return failed ? 'E' : 'F';
 }
 
+/* ---- Libretro Thumbnails (keyless: raw.githubusercontent.com CDN + cached GitHub Trees index) ---- */
+
+#define LR_IDX_MAX (8u << 20)
+#define LR_ROOT_MAX (1u << 20)
+#define LR_CACHE_SLOTS 16
+
+static const struct {
+	const char *folder;
+	const char *repo;
+	const char *fallback;
+	const char *ext[6];
+	const char *ext_repo[6];
+} g_lr_sys[] = {
+	{ "GBA",    "Nintendo_-_Game_Boy_Advance",                NULL,                   { 0 }, { 0 } },
+	{ "GBC",    "Nintendo_-_Game_Boy_Color",                  NULL,                   { "gb", 0 }, { "Nintendo_-_Game_Boy", 0 } },
+	{ "GB",     "Nintendo_-_Game_Boy",                        NULL,                   { "gbc", 0 }, { "Nintendo_-_Game_Boy_Color", 0 } },
+	{ "SGB",    "Nintendo_-_Game_Boy",                        NULL,                   { "gbc", 0 }, { "Nintendo_-_Game_Boy_Color", 0 } },
+	{ "NES",    "Nintendo_-_Nintendo_Entertainment_System",   NULL,                   { "fds", 0 }, { "Nintendo_-_Family_Computer_Disk_System", 0 } },
+	{ "SNES",   "Nintendo_-_Super_Nintendo_Entertainment_System", NULL,               { "bs", 0 }, { "Nintendo_-_Satellaview", 0 } },
+	{ "N64",    "Nintendo_-_Nintendo_64",                     NULL,                   { 0 }, { 0 } },
+	{ "MD",     "Sega_-_Mega_Drive_-_Genesis",                NULL,                   { 0 }, { 0 } },
+	{ "SMS",    "Sega_-_Master_System_-_Mark_III",            NULL,                   { 0 }, { 0 } },
+	{ "GG",     "Sega_-_Game_Gear",                           NULL,                   { 0 }, { 0 } },
+	{ "SG1000", "Sega_-_SG-1000",                             NULL,                   { 0 }, { 0 } },
+	{ "SEGACD", "Sega_-_Mega-CD_-_Sega_CD",                   NULL,                   { 0 }, { 0 } },
+	{ "32X",    "Sega_-_32X",                                 NULL,                   { 0 }, { 0 } },
+	{ "DC",     "Sega_-_Dreamcast",                           NULL,                   { 0 }, { 0 } },
+	{ "PS",     "Sony_-_PlayStation",                         NULL,                   { 0 }, { 0 } },
+	{ "PSP",    "Sony_-_PlayStation_Portable",                NULL,                   { 0 }, { 0 } },
+	{ "PCE",    "NEC_-_PC_Engine_-_TurboGrafx_16",            NULL,
+	  { "cue", "ccd", "chd", "toc", "m3u", 0 },
+	  { "NEC_-_PC_Engine_CD_-_TurboGrafx-CD", "NEC_-_PC_Engine_CD_-_TurboGrafx-CD",
+	    "NEC_-_PC_Engine_CD_-_TurboGrafx-CD", "NEC_-_PC_Engine_CD_-_TurboGrafx-CD",
+	    "NEC_-_PC_Engine_CD_-_TurboGrafx-CD", 0 } },
+	{ "NGP",    "SNK_-_Neo_Geo_Pocket",                       NULL,                   { 0 }, { 0 } },
+	{ "NGPC",   "SNK_-_Neo_Geo_Pocket_Color",                 NULL,                   { "ngp", 0 }, { "SNK_-_Neo_Geo_Pocket", 0 } },
+	{ "WSC",    "Bandai_-_WonderSwan_Color",                  NULL,                   { "ws", 0 }, { "Bandai_-_WonderSwan", 0 } },
+	{ "WS",     "Bandai_-_WonderSwan",                        NULL,                   { 0 }, { 0 } },
+	{ "SUPA",   "Watara_-_Supervision",                       NULL,                   { 0 }, { 0 } },
+	{ "PKM",    "Nintendo_-_Pokemon_Mini",                    NULL,                   { 0 }, { 0 } },
+	{ "ARCADE", "MAME",                                       "FBNeo_-_Arcade_Games", { 0 }, { 0 } },
+	{ "NEOGEO", "SNK_-_Neo_Geo",                              "FBNeo_-_Arcade_Games", { 0 }, { 0 } },
+};
+
+static const char *lr_repo(const char *folder, const char *file, const char **fallback_out)
+{
+	if (fallback_out) *fallback_out = NULL;
+	const char *dot = file ? strrchr(file, '.') : NULL;
+	const char *ext = dot && dot != file ? dot + 1 : "";
+	for (size_t i = 0; i < sizeof g_lr_sys / sizeof g_lr_sys[0]; i++) {
+		if (strcasecmp(folder, g_lr_sys[i].folder)) continue;
+		if (fallback_out) *fallback_out = g_lr_sys[i].fallback;
+		for (int k = 0; k < 6 && g_lr_sys[i].ext[k]; k++)
+			if (!strcasecmp(ext, g_lr_sys[i].ext[k])) return g_lr_sys[i].ext_repo[k];
+		return g_lr_sys[i].repo;
+	}
+	return NULL;
+}
+
+static const char *lr_kind_dir(int kind)
+{
+	return kind == SK_BOX ? "Named_Boxarts" : kind == SK_SHOT ? "Named_Snaps" : NULL;
+}
+
+static const char *lr_kind_short(int kind)
+{
+	return kind == SK_BOX ? "box" : kind == SK_SHOT ? "snap" : NULL;
+}
+
+/* Libretro Thumbnails forbids & * / : ` < > ? \ | " in filenames (replaced with _). */
+static void lr_sanitize(const char *in, char *out, size_t cap)
+{
+	size_t o = 0;
+	for (; *in && o + 1 < cap; in++) {
+		char ch = *in;
+		if (ch == '&' || ch == '*' || ch == '/' || ch == ':' || ch == '`' ||
+		    ch == '<' || ch == '>' || ch == '?' || ch == '\\' || ch == '|' || ch == '"')
+			ch = '_';
+		out[o++] = ch;
+	}
+	out[o] = 0;
+}
+
+struct lr_idx {
+	char repo[80];
+	int kind;
+	int state; /* 0 unused, 1 loaded, -1 unavailable */
+	char **names;
+	char **keys;
+	int n;
+	uint64_t used;
+};
+
+static pthread_mutex_t g_lr_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_lr_fetch_m = PTHREAD_MUTEX_INITIALIZER;
+static struct lr_idx g_lr_cache[LR_CACHE_SLOTS];
+static uint64_t g_lr_tick;
+static int g_lr_api_blocked;
+
+static void lr_idx_clear(struct lr_idx *ix)
+{
+	for (int i = 0; i < ix->n; i++) {
+		free(ix->names[i]);
+		free(ix->keys[i]);
+	}
+	free(ix->names);
+	free(ix->keys);
+	memset(ix, 0, sizeof *ix);
+}
+
+static void lr_idx_parse_lines(struct lr_idx *ix, const char *buf, size_t len)
+{
+	int cap = 0;
+	const char *p = buf, *end = buf + len;
+	while (p < end) {
+		const char *nl = memchr(p, '\n', (size_t)(end - p));
+		size_t k = (size_t)((nl ? nl : end) - p);
+		if (k > 0 && k < SS_NAME_MAX) {
+			if (ix->n == cap) {
+				int nc = cap ? cap * 2 : 512;
+				char **nn = realloc(ix->names, sizeof *nn * (size_t)nc);
+				char **nk = realloc(ix->keys, sizeof *nk * (size_t)nc);
+				if (!nn || !nk) {
+					if (nn) ix->names = nn;
+					if (nk) ix->keys = nk;
+					break;
+				}
+				ix->names = nn;
+				ix->keys = nk;
+				cap = nc;
+			}
+			char name[SS_NAME_MAX], sname[SS_NAME_MAX], key[SS_NAME_MAX];
+			memcpy(name, p, k);
+			name[k] = 0;
+			ss_search_name(name, sname, sizeof sname);
+			ss_name_key(sname, key, sizeof key);
+			if (key[0]) {
+				ix->names[ix->n] = strdup(name);
+				ix->keys[ix->n] = strdup(key);
+				if (ix->names[ix->n] && ix->keys[ix->n]) ix->n++;
+				else {
+					free(ix->names[ix->n]);
+					free(ix->keys[ix->n]);
+				}
+			}
+		}
+		p = nl ? nl + 1 : end;
+	}
+}
+
+static void utf8_put(char **dst, size_t *n, size_t *cap, unsigned cp)
+{
+	if (*n + 5 >= *cap) {
+		size_t nc = *cap ? *cap * 2 : 65536;
+		char *nb = realloc(*dst, nc);
+		if (!nb) return;
+		*dst = nb;
+		*cap = nc;
+	}
+	if (cp < 0x80) (*dst)[(*n)++] = (char)cp;
+	else if (cp < 0x800) {
+		(*dst)[(*n)++] = (char)(0xC0 | (cp >> 6));
+		(*dst)[(*n)++] = (char)(0x80 | (cp & 0x3F));
+	} else if (cp < 0x10000) {
+		(*dst)[(*n)++] = (char)(0xE0 | (cp >> 12));
+		(*dst)[(*n)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+		(*dst)[(*n)++] = (char)(0x80 | (cp & 0x3F));
+	} else {
+		(*dst)[(*n)++] = (char)(0xF0 | (cp >> 18));
+		(*dst)[(*n)++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+		(*dst)[(*n)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+		(*dst)[(*n)++] = (char)(0x80 | (cp & 0x3F));
+	}
+}
+
+static int hex4(const char *s, unsigned *out)
+{
+	unsigned v = 0;
+	for (int i = 0; i < 4; i++) {
+		unsigned char c = (unsigned char)s[i];
+		v <<= 4;
+		if (c >= '0' && c <= '9') v |= (unsigned)(c - '0');
+		else if (c >= 'a' && c <= 'f') v |= (unsigned)(c - 'a' + 10);
+		else if (c >= 'A' && c <= 'F') v |= (unsigned)(c - 'A' + 10);
+		else return -1;
+	}
+	*out = v;
+	return 0;
+}
+
+/* Lightweight streaming extractor for GitHub Trees API "path": "...png" entries (handles 12k+ entries without token cap). */
+static char *lr_extract_tree_paths(const char *json, size_t len, size_t *out_len)
+{
+	size_t cap = 65536, o = 0;
+	char *out = malloc(cap);
+	if (!out) return NULL;
+	const char *p = json, *end = json + len;
+	while (p < end) {
+		const char *q = memmem(p, (size_t)(end - p), "\"path\"", 6);
+		if (!q) break;
+		p = q + 6;
+		while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+		if (p >= end || *p != ':') continue;
+		p++;
+		while (p < end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+		if (p >= end || *p != '"') continue;
+		p++;
+		char *tmp = NULL;
+		size_t tn = 0, tc = 0;
+		int bad = 0;
+		while (p < end && *p != '"') {
+			unsigned cp;
+			if (*p == '\\') {
+				if (++p >= end) { bad = 1; break; }
+				char e = *p++;
+				if (e == '"' || e == '\\' || e == '/') cp = (unsigned char)e;
+				else if (e == 't') cp = ' ';
+				else if (e == 'b' || e == 'f' || e == 'n' || e == 'r') { bad = 1; continue; }
+				else if (e == 'u' && p + 4 <= end && !hex4(p, &cp)) {
+					p += 4;
+					if (cp >= 0xD800 && cp <= 0xDBFF && p + 6 <= end && p[0] == '\\' && p[1] == 'u') {
+						unsigned lo = 0;
+						if (!hex4(p + 2, &lo) && lo >= 0xDC00 && lo <= 0xDFFF) {
+							cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
+							p += 6;
+						}
+					}
+				} else { bad = 1; continue; }
+			} else {
+				unsigned char c = (unsigned char)*p++;
+				if (c < 0x20) { bad = 1; continue; }
+				if (tn + 2 >= tc) {
+					size_t nc = tc ? tc * 2 : 256;
+					char *nb = realloc(tmp, nc);
+					if (!nb) { bad = 1; break; }
+					tmp = nb;
+					tc = nc;
+				}
+				tmp[tn++] = (char)c;
+				continue;
+			}
+			if (!bad) utf8_put(&tmp, &tn, &tc, cp);
+		}
+		if (p < end && *p == '"') p++;
+		if (!bad && tmp && tn > 4 && !memchr(tmp, '\n', tn) && !memchr(tmp, '/', tn) &&
+		    !strncasecmp(tmp + tn - 4, ".png", 4)) {
+			size_t stem_len = tn - 4;
+			if (o + stem_len + 2 >= cap) {
+				size_t nc = cap * 2;
+				while (nc < o + stem_len + 2) nc *= 2;
+				char *nb = realloc(out, nc);
+				if (!nb) { free(tmp); free(out); return NULL; }
+				out = nb;
+				cap = nc;
+			}
+			memcpy(out + o, tmp, stem_len);
+			o += stem_len;
+			out[o++] = '\n';
+		}
+		free(tmp);
+	}
+	out[o] = 0;
+	*out_len = o;
+	return out;
+}
+
+static int lr_http_get_api(struct worker *w, const char *url, char **body_out, size_t *blen_out, long long max_size)
+{
+	*body_out = NULL;
+	*blen_out = 0;
+	if (!ss_url_ok(url, P.host[0] ? P.host : "api.github.com")) return -1;
+	if (gate(w, 0) != 0) return -1;
+	struct ss_http h;
+	unlink(w->json);
+	int r = ss_http_get(&g.http, url, w->json, 60, max_size, 1, &h);
+	if (r) {
+		unlink(w->json);
+		if (stopping()) return -1;
+		return 0;
+	}
+	if (h.curl_rc == 0 && h.code == 200) {
+		accepted();
+		size_t n = 0;
+		char *b = ss_read_file(w->json, (size_t)max_size, &n);
+		unlink(w->json);
+		if (!b) return 0;
+		*body_out = b;
+		*blen_out = n;
+		return 200;
+	}
+	unlink(w->json);
+	slog("lr_api code=%d curl=%d", h.code, h.curl_rc);
+	if (h.code == 403 || h.code == 429) {
+		pthread_mutex_lock(&g_lr_m);
+		g_lr_api_blocked = 1;
+		pthread_mutex_unlock(&g_lr_m);
+		return h.code;
+	}
+	return h.code;
+}
+
+/* Loads (or downloads and caches) the Libretro Thumbnails file index for (repo, kind). Caller holds NO lock. */
+static struct lr_idx *lr_index_find_loaded(const char *repo, int kind)
+{
+	for (int i = 0; i < LR_CACHE_SLOTS; i++) {
+		if (g_lr_cache[i].state != 0 && g_lr_cache[i].kind == kind && !strcmp(g_lr_cache[i].repo, repo)) {
+			g_lr_cache[i].used = ++g_lr_tick;
+			return g_lr_cache[i].state == 1 ? &g_lr_cache[i] : NULL;
+		}
+	}
+	return NULL;
+}
+
+static struct lr_idx *lr_index_find_entry(const char *repo, int kind)
+{
+	for (int i = 0; i < LR_CACHE_SLOTS; i++)
+		if (g_lr_cache[i].state != 0 && g_lr_cache[i].kind == kind && !strcmp(g_lr_cache[i].repo, repo))
+			return &g_lr_cache[i];
+	return NULL;
+}
+
+static struct lr_idx *lr_index_load(struct worker *w, const char *repo, int kind)
+{
+	const char *kshort = lr_kind_short(kind), *kdir = lr_kind_dir(kind);
+	if (!repo || !kshort || !kdir) return NULL;
+	pthread_mutex_lock(&g_lr_m);
+	if (lr_index_find_entry(repo, kind)) {
+		struct lr_idx *ix = lr_index_find_loaded(repo, kind);
+		pthread_mutex_unlock(&g_lr_m);
+		return ix;
+	}
+	pthread_mutex_unlock(&g_lr_m);
+
+	/* Serialize cache misses so parallel workers share one GitHub Trees API lookup. */
+	pthread_mutex_lock(&g_lr_fetch_m);
+	pthread_mutex_lock(&g_lr_m);
+	if (lr_index_find_entry(repo, kind)) {
+		struct lr_idx *ix = lr_index_find_loaded(repo, kind);
+		pthread_mutex_unlock(&g_lr_m);
+		pthread_mutex_unlock(&g_lr_fetch_m);
+		return ix;
+	}
+	int slot = 0;
+	for (int i = 0; i < LR_CACHE_SLOTS; i++) {
+		if (g_lr_cache[i].state == 0) { slot = i; break; }
+		if (g_lr_cache[i].used < g_lr_cache[slot].used) slot = i;
+	}
+	struct lr_idx *ix = &g_lr_cache[slot];
+	lr_idx_clear(ix);
+	snprintf(ix->repo, sizeof ix->repo, "%s", repo);
+	ix->kind = kind;
+	ix->used = ++g_lr_tick;
+
+	char idx_path[900];
+	snprintf(idx_path, sizeof idx_path, "%s/cache/lr-%s-%s.idx", P.scraper, repo, kshort);
+	size_t blen = 0;
+	char *buf = ss_read_file(idx_path, LR_IDX_MAX, &blen);
+	if (!buf) {
+		if (g_lr_api_blocked) {
+			ix->state = -1;
+			pthread_mutex_unlock(&g_lr_m);
+			pthread_mutex_unlock(&g_lr_fetch_m);
+			return NULL;
+		}
+		pthread_mutex_unlock(&g_lr_m);
+		/* 2-step non-recursive GitHub Trees API lookup to avoid truncation and keep wire size tiny */
+		char url[512], sha[64] = "";
+		snprintf(url, sizeof url, "%s/%s/git/trees/master", P.lr_api, repo);
+		char *root = NULL;
+		size_t rlen = 0;
+		int code = lr_http_get_api(w, url, &root, &rlen, LR_ROOT_MAX);
+		if (code == 200 && root) {
+			struct ssj j;
+			if (!ssj_parse(&j, root, rlen, w->tok, TOKENS)) {
+				int tree = ssj_get(&j, 0, "tree");
+				if (tree >= 0 && j.tok[tree].type == SSJ_ARRAY) {
+					for (int i = 0; i < j.tok[tree].count; i++) {
+						int it = ssj_item(&j, tree, i);
+						int pt = ssj_get(&j, it, "path");
+						if (pt >= 0 && ssj_eq(&j, pt, kdir)) {
+							int st = ssj_get(&j, it, "sha");
+							if (st >= 0) ssj_str(&j, st, sha, sizeof sha);
+							break;
+						}
+					}
+				}
+			}
+		}
+		free(root);
+		char *built = NULL;
+		size_t built_len = 0;
+		if (sha[0]) {
+			snprintf(url, sizeof url, "%s/%s/git/trees/%s", P.lr_api, repo, sha);
+			char *sub = NULL;
+			size_t slen = 0;
+			int code2 = lr_http_get_api(w, url, &sub, &slen, LR_IDX_MAX);
+			if (code2 == 200 && sub) {
+				built = lr_extract_tree_paths(sub, slen, &built_len);
+			}
+			free(sub);
+		}
+		if (built && built_len > 0) {
+			char cdir[800];
+			snprintf(cdir, sizeof cdir, "%s/cache", P.scraper);
+			ss_mkdirs(cdir);
+			ss_write_file(idx_path, built, built_len);
+			slog("lr_index repo=%s kind=%s bytes=%zu", repo, kshort, built_len);
+		}
+		pthread_mutex_lock(&g_lr_m);
+		buf = built;
+		blen = built_len;
+	}
+	if (!buf || blen == 0) {
+		free(buf);
+		ix->state = -1;
+		pthread_mutex_unlock(&g_lr_m);
+		pthread_mutex_unlock(&g_lr_fetch_m);
+		return NULL;
+	}
+	lr_idx_parse_lines(ix, buf, blen);
+	free(buf);
+	ix->state = ix->n > 0 ? 1 : -1;
+	struct lr_idx *ret = ix->state == 1 ? ix : NULL;
+	pthread_mutex_unlock(&g_lr_m);
+	pthread_mutex_unlock(&g_lr_fetch_m);
+	return ret;
+}
+
+static int lr_region_rank(const char *name, const char *const *regions, int nreg)
+{
+	int best = nreg + 1;
+	for (int r = 0; r < nreg; r++) {
+		const char *tag = NULL;
+		if (!strcmp(regions[r], "us")) tag = "(USA";
+		else if (!strcmp(regions[r], "eu")) tag = "(Europe";
+		else if (!strcmp(regions[r], "jp")) tag = "(Japan";
+		else if (!strcmp(regions[r], "wor")) tag = "(World";
+		if (tag && strstr(name, tag)) { best = r; break; }
+	}
+	return best;
+}
+
+static int lr_index_find(struct lr_idx *ix, const char *query, const char *region_pref, const char *rom_name,
+                         char *out, size_t cap)
+{
+	if (!ix || !query || !query[0]) return 0;
+	char sname[SS_NAME_MAX], qkey[SS_NAME_MAX];
+	ss_search_name(query, sname, sizeof sname);
+	ss_name_key(sname, qkey, sizeof qkey);
+	size_t qlen = strlen(qkey);
+	if (qlen < 2) return 0;
+
+	const char *regions[SS_REGIONS_MAX];
+	int nreg = ss_region_order(region_pref, rom_name, regions);
+	int best_exact = -1, best_exact_rank = 999;
+	int best_pref = -1, best_pref_rank = 999;
+	size_t best_pref_len = (size_t)-1;
+
+	pthread_mutex_lock(&g_lr_m);
+	if (ix->state == 1) {
+		for (int i = 0; i < ix->n; i++) {
+			const char *k = ix->keys[i];
+			if (!strcmp(k, qkey)) {
+				int rk = lr_region_rank(ix->names[i], regions, nreg);
+				if (rk < best_exact_rank) {
+					best_exact_rank = rk;
+					best_exact = i;
+				}
+			} else if (best_exact < 0 && qlen >= 5 && !strncmp(k, qkey, qlen)) {
+				size_t kl = strlen(k);
+				int rk = lr_region_rank(ix->names[i], regions, nreg);
+				if (kl < best_pref_len || (kl == best_pref_len && rk < best_pref_rank)) {
+					best_pref_len = kl;
+					best_pref_rank = rk;
+					best_pref = i;
+				}
+			}
+		}
+		int pick = best_exact >= 0 ? best_exact : best_pref;
+		if (pick >= 0) {
+			snprintf(out, cap, "%s", ix->names[pick]);
+			pthread_mutex_unlock(&g_lr_m);
+			return 1;
+		}
+	}
+	pthread_mutex_unlock(&g_lr_m);
+	return 0;
+}
+
+static int lr_fetch_png(struct worker *w, struct sysdata *sd, const char *dir, const char *stem, int kind,
+                        const char *repo, const char *candidate)
+{
+	const char *kdir = lr_kind_dir(kind);
+	if (!kdir || !repo || !candidate || !candidate[0]) return M_NONE;
+	if (!card_has_room(IMAGE_MAX)) {
+		pthread_mutex_lock(&g.m);
+		set_fatal("full");
+		pthread_mutex_unlock(&g.m);
+		return M_END;
+	}
+	char clean[SS_NAME_MAX], enc[SS_NAME_MAX * 3], url[2048];
+	lr_sanitize(candidate, clean, sizeof clean);
+	ss_urlenc(clean, enc, sizeof enc);
+	snprintf(url, sizeof url, "%s/%s/master/%s/%s.png", P.lr_raw, repo, kdir, enc);
+	if (!ss_url_ok(url, P.host[0] ? P.host : "raw.githubusercontent.com")) return M_FAILED;
+
+	char sub[1200], tmp[1300];
+	snprintf(sub, sizeof sub, "%s/%s", dir, g_kind_dir[kind]);
+	if (ss_mkdirs(sub)) return M_FAILED;
+	int result = M_END;
+	while (gate(w, 0) == 0) {
+		struct ss_http h;
+		ss_tmp_name(sub, tmp, sizeof tmp);
+		int r = ss_http_get(&g.http, url, tmp, 60, IMAGE_MAX, 0, &h);
+		if (r && stopping()) {
+			unlink(tmp);
+			break;
+		}
+		if (r) h.curl_rc = 7;
+		int c = classify(&h, NULL, 0);
+		if (c == C_OK) {
+			accepted();
+			const char *ext = magic_ext(tmp, kind);
+			if (!ext) {
+				unlink(tmp);
+				slog("lr_media kind=%s type=bad", g_kind_dir[kind]);
+				result = M_FAILED;
+				break;
+			}
+			test_die("tmp");
+			char final[1300];
+			snprintf(final, sizeof final, "%s/%s.%s", sub, stem, ext);
+			if (ss_rename_synced(tmp, final)) {
+				unlink(tmp);
+				result = M_FAILED;
+				break;
+			}
+			static const char *const pics[] = { "png", "jpg", "jpeg" };
+			for (int i = 0; i < 3; i++) {
+				if (!strcmp(pics[i], ext)) continue;
+				char other[1300];
+				snprintf(other, sizeof other, "%s/%s.%s", sub, stem, pics[i]);
+				unlink(other);
+			}
+			test_die("media");
+			pthread_mutex_lock(&g.m);
+			media_added(dir, stem, kind);
+			sd->touched = 1;
+			g.gen++;
+			g.state_dirty = 1;
+			pthread_mutex_unlock(&g.m);
+			result = M_OK;
+			break;
+		}
+		unlink(tmp);
+		if (c == C_NOTFOUND || c == C_TOOBIG) {
+			accepted();
+			result = M_NONE;
+			break;
+		}
+		if (c == C_BAD || c == C_DEVKEY || c == C_LOGIN || c == C_UPDATE) {
+			result = M_FAILED;
+			break;
+		}
+		if (!refused(c, &h)) break;
+	}
+	return result;
+}
+
+static int lr_try_repo(struct worker *w, struct sysdata *sd, const char *dir, const char *stem, const char *gl_name,
+                       const char *rom_name, int kind, const char *repo, const char *region_pref)
+{
+	int m = lr_fetch_png(w, sd, dir, stem, kind, repo, stem);
+	if (m != M_NONE) return m;
+	if (gl_name[0] && strcmp(gl_name, stem)) {
+		m = lr_fetch_png(w, sd, dir, stem, kind, repo, gl_name);
+		if (m != M_NONE) return m;
+	}
+	struct lr_idx *ix = lr_index_load(w, repo, kind);
+	if (!ix) return M_NONE;
+	char match[SS_NAME_MAX] = "";
+	int found = 0;
+	if (gl_name[0]) found = lr_index_find(ix, gl_name, region_pref, rom_name, match, sizeof match);
+	if (!found) found = lr_index_find(ix, stem, region_pref, rom_name, match, sizeof match);
+	if (found) return lr_fetch_png(w, sd, dir, stem, kind, repo, match);
+	return M_NONE;
+}
+
+static char game_libretro(struct worker *w, int qi)
+{
+	pthread_mutex_lock(&g.m);
+	const struct qitem *q = &g.q[qi];
+	struct sysdata *sd = &g.sys[q->sys];
+	g.cur_sys = q->sys;
+	char rel[1024];
+	snprintf(rel, sizeof rel, "%s", g.pool + q->rel);
+	struct opts o = g.o;
+	pthread_mutex_unlock(&g.m);
+
+	char path[1600], dir[1600], name[SS_NAME_MAX], stem[SS_NAME_MAX];
+	snprintf(path, sizeof path, "%s/Roms/%s/%s", P.games, sd->folder, rel);
+	snprintf(dir, sizeof dir, "%s", path);
+	*strrchr(dir, '/') = 0;
+	const char *base = strrchr(rel, '/');
+	snprintf(name, sizeof name, "%s", base ? base + 1 : rel);
+	snprintf(stem, sizeof stem, "%.*s", (int)pp_name_shown(name), name);
+
+	int need[2] = { 0, 0 };
+	char gl_name[SS_NAME_MAX] = "";
+	pthread_mutex_lock(&g.m);
+	need[SK_BOX] = o.tick[SK_BOX] && (o.overwrite || !have_media(dir, stem, SK_BOX));
+	need[SK_SHOT] = o.tick[SK_SHOT] && (o.overwrite || !have_media(dir, stem, SK_SHOT));
+	gl_ready(sd);
+	if (sd->gl_state == 1) {
+		int gi = gl_find(&sd->gl, rel);
+		if (gi >= 0) gl_value(&sd->gl, gi, "name", gl_name, sizeof gl_name);
+	}
+	pthread_mutex_unlock(&g.m);
+	if (!need[SK_BOX] && !need[SK_SHOT]) return 'S';
+
+	const char *fallback = NULL;
+	const char *repo = lr_repo(sd->folder, name, &fallback);
+	if (!repo) return 'S';
+
+	int got_any = 0, failed = 0;
+	for (int k = 0; k < 2; k++) {
+		if (!need[k]) continue;
+		int m = lr_try_repo(w, sd, dir, stem, gl_name, name, k, repo, o.region);
+		if (m == M_NONE && fallback) m = lr_try_repo(w, sd, dir, stem, gl_name, name, k, fallback, o.region);
+		if (m == M_END) return 0;
+		if (m == M_OK) got_any = 1;
+		else if (m == M_FAILED) failed = 1;
+	}
+	if (got_any) return failed ? 'E' : 'F';
+	if (failed) return 'E';
+	not_found_note(sd, rel);
+	return 'N';
+}
+
 static void *worker_main(void *arg)
 {
 	struct worker *w = arg;
@@ -1134,7 +1779,7 @@ static void *worker_main(void *arg)
 		int qi = g.next < g.nq && !stopping() && !g.fatal[0] ? g.next++ : -1;
 		pthread_mutex_unlock(&g.m);
 		if (qi < 0) break;
-		char r = game(w, qi);
+		char r = !strcmp(g.o.source, "libretro") ? game_libretro(w, qi) : game(w, qi);
 		if (!r) break;
 		record(qi, r);
 	}
@@ -1149,6 +1794,7 @@ static void read_opts(struct opts *o, const char *lang)
 	memset(o, 0, sizeof *o);
 	for (int t = 0; t < T_COUNT; t++) o->tick[t] = g_tick_default[t];
 	snprintf(o->region, sizeof o->region, "auto");
+	snprintf(o->source, sizeof o->source, "screenscraper");
 	snprintf(o->systems, sizeof o->systems, "all");
 	char p[700];
 	snprintf(p, sizeof p, "%s/settings.txt", P.scraper);
@@ -1540,7 +2186,7 @@ static int cmd_signin(void)
 	return !strcmp(result, "ok") || !strcmp(result, "daily") ? EXIT_OK : EXIT_FAILED;
 }
 
-static int cmd_start(const char *lang)
+static int cmd_start(const char *lang, const char *source)
 {
 	char p[700];
 	snprintf(p, sizeof p, "%s/lock", P.run);
@@ -1550,22 +2196,35 @@ static int cmd_start(const char *lang)
 	low_priority();
 	g.journal_fd = -1;
 	read_opts(&g.o, lang);
+	if (source && !strcmp(source, "libretro")) snprintf(g.o.source, sizeof g.o.source, "libretro");
+	int is_lr = !strcmp(g.o.source, "libretro");
 	write_state("preparing");
-	struct account a;
-	if (!PP_SS_HAS_KEY) {
-		set_fatal("nokey");
-		write_state("failed");
-		return EXIT_NO_KEY;
-	}
-	if (read_account(&a) || make_common(&a)) {
+	if (is_lr) {
+		g.quota.today = -1;
+		g.quota.per_day = -1;
+		g.pace.lookup_gap_ms = 100;
+#ifdef PP_SCRAPE_TEST
+		const char *pace = getenv("PP_SCRAPE_TEST_PACE_MS");
+		if (pace && *pace) g.pace.lookup_gap_ms = atoi(pace);
+#endif
+	} else {
+		struct account a;
+		if (!PP_SS_HAS_KEY) {
+			set_fatal("nokey");
+			write_state("failed");
+			return EXIT_NO_KEY;
+		}
+		if (read_account(&a) || make_common(&a)) {
+			memset(&a, 0, sizeof a);
+			set_fatal("noaccount");
+			write_state("failed");
+			return EXIT_FAILED;
+		}
 		memset(&a, 0, sizeof a);
-		set_fatal("noaccount");
-		write_state("failed");
-		return EXIT_FAILED;
 	}
-	memset(&a, 0, sizeof a);
 	for (int i = 0; i < pp_system_count && g.nsys < PP_MAX_SYSTEMS; i++) {
-		if (!ss_system_id(pp_systems[i].folder, "") || !system_chosen(&g.o, pp_systems[i].folder)) continue;
+		int supported = is_lr ? (lr_repo(pp_systems[i].folder, "", NULL) != NULL) : (ss_system_id(pp_systems[i].folder, "") != 0);
+		if (!supported || !system_chosen(&g.o, pp_systems[i].folder)) continue;
 		snprintf(g.sys[g.nsys++].folder, sizeof g.sys[0].folder, "%s", pp_systems[i].folder);
 	}
 	int resumed = job_resume();
@@ -1604,7 +2263,9 @@ static int cmd_start(const char *lang)
 	g_state_run = 1;
 	g.state_dirty = 1;
 	int state_ok = pthread_create(&state_th, NULL, state_main, NULL) == 0;
-	if (g.ndone < g.nq) {
+	if (is_lr) {
+		nw = 2;
+	} else if (g.ndone < g.nq) {
 		int r = api(&ws[0], "ssuserInfos.php", "", 0);
 		if (r == A_OK) {
 			ss_quota_read(&ws[0].j, &g.quota);
@@ -1677,6 +2338,9 @@ static int cmd_start(const char *lang)
 		free(ws[i].tok);
 		free(ws[i].body);
 	}
+	pthread_mutex_lock(&g_lr_m);
+	for (int i = 0; i < LR_CACHE_SLOTS; i++) lr_idx_clear(&g_lr_cache[i]);
+	pthread_mutex_unlock(&g_lr_m);
 	memset(g_common, 0, sizeof g_common);
 	return !strcmp(end, "failed") ? EXIT_FAILED : EXIT_OK;
 }
@@ -1684,6 +2348,7 @@ static int cmd_start(const char *lang)
 int main(int argc, char **argv)
 {
 	if (argc >= 2 && !strcmp(argv[1], "--has-key")) return PP_SS_HAS_KEY ? EXIT_OK : EXIT_NO_KEY;
+	if (argc >= 2 && !strcmp(argv[1], "--has-libretro")) return EXIT_OK;
 	paths();
 	ss_mkdirs(P.run);
 	char logs[700];
@@ -1694,9 +2359,13 @@ int main(int argc, char **argv)
 	http_setup();
 	if (argc >= 2 && !strcmp(argv[1], "signin")) return cmd_signin();
 	if (argc >= 2 && !strcmp(argv[1], "start")) {
-		const char *lang = argc >= 4 && !strcmp(argv[2], "--lang") ? argv[3] : "en";
-		return cmd_start(lang);
+		const char *lang = "en", *source = "screenscraper";
+		for (int i = 2; i + 1 < argc; i++) {
+			if (!strcmp(argv[i], "--lang")) lang = argv[++i];
+			else if (!strcmp(argv[i], "--source")) source = argv[++i];
+		}
+		return cmd_start(lang, source);
 	}
-	fprintf(stderr, "usage: pp-scrape --has-key | signin | start [--lang en|es|pt|zh]\n");
+	fprintf(stderr, "usage: pp-scrape --has-key | --has-libretro | signin | start [--source screenscraper|libretro] [--lang en|es|pt|zh]\n");
 	return 64;
 }

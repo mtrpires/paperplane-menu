@@ -757,5 +757,204 @@ class TestKeyGuard(unittest.TestCase):
         self.assertEqual([os.path.relpath(f, ROOT) for f in found], ["tests/scrape/fake-key.env"])
 
 
+
+class LibretroServer:
+    """Offline HTTPS server mocking raw.githubusercontent.com/libretro-thumbnails and api.github.com."""
+
+    def __init__(self, cert_pem, key_pem):
+        import http.server
+        import ssl
+        import threading
+        self.routes = {}
+        self.requests = []
+        self.lock = threading.Lock()
+        parent = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                from urllib.parse import unquote
+                path = unquote(self.path.split("?", 1)[0])
+                with parent.lock:
+                    parent.requests.append(path)
+                    resp = parent.routes.get(path)
+                if resp is None:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    return
+                code, ctype, body = resp
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certfile=cert_pem, keyfile=key_pem)
+        self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
+        self.port = self.httpd.server_address[1]
+        self.host = f"127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def clear(self):
+        with self.lock:
+            self.routes.clear()
+            self.requests.clear()
+
+    def set_json(self, path, obj):
+        body = json.dumps(obj).encode()
+        with self.lock:
+            self.routes[path] = (200, "application/json", body)
+
+    def set_png(self, path, data):
+        with self.lock:
+            self.routes[path] = (200, "image/png", data)
+
+    def reqs(self):
+        with self.lock:
+            return list(self.requests)
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=5)
+
+
+def pathlib_read(path):
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+PNG_A = b"\x89PNG\r\n\x1a\n" + b"A" * 32
+PNG_B = b"\x89PNG\r\n\x1a\n" + b"B" * 32
+
+
+class TestLibretro(Base):
+    """Keyless cover-art scraping via Libretro Thumbnails (raw CDN + cached non-recursive GitHub Trees API)."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cert = os.path.join(cls.server.dir, "server.pem")
+        key = os.path.join(cls.server.dir, "server.key")
+        cls.lr = LibretroServer(cert, key)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.lr.stop()
+        super().tearDownClass()
+
+    def setUp(self):
+        super().setUp()
+        self.lr.clear()
+
+    def lr_env(self):
+        e = self.env()
+        e["PP_SS_HOST"] = self.lr.host
+        e["PP_SCRAPE_LR_URL"] = f"https://{self.lr.host}/raw"
+        e["PP_SCRAPE_LR_API"] = f"https://{self.lr.host}/api"
+        e["PP_SCRAPE_TEST_PACE_MS"] = "1"
+        return e
+
+    def run_lr(self, bin_path=NOKEY_BIN):
+        return subprocess.run([bin_path, "start", "--source", "libretro", "--lang", "en"],
+                              env=self.lr_env(), capture_output=True, text=True, timeout=HANG_GUARD)
+
+    def test_keyless_direct_download_and_overwrite(self):
+        self.assertEqual(subprocess.run([NOKEY_BIN, "--has-libretro"]).returncode, 0)
+        self.assertEqual(subprocess.run([BIN, "--has-libretro"]).returncode, 0)
+        self.rom("GBA", "Chrono Quest (USA).gba", b"x" * 64)
+        self.settings(boxart="on", screenshot="on", overwrite="off", region="us", systems="GBA")
+        self.lr.set_png("/raw/Nintendo_-_Game_Boy_Advance/master/Named_Boxarts/Chrono Quest (USA).png", PNG_A)
+        self.lr.set_png("/raw/Nintendo_-_Game_Boy_Advance/master/Named_Snaps/Chrono Quest (USA).png", PNG_B)
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = self.state()
+        self.assertEqual((st["state"], st["found"], st["failed"]), ("done", "1", "0"))
+        box = os.path.join(self.games, "Roms", "GBA", "boxart", "Chrono Quest (USA).png")
+        snap = os.path.join(self.games, "Roms", "GBA", "screenshots", "Chrono Quest (USA).png")
+        self.assertEqual(pathlib_read(box), PNG_A)
+        self.assertEqual(pathlib_read(snap), PNG_B)
+        # No GitHub API call needed on direct CDN hit
+        self.assertFalse(any(p.startswith("/api/") for p in self.lr.reqs()))
+        # Re-run with overwrite=off skips existing media
+        self.lr.clear()
+        self.lr.set_png("/raw/Nintendo_-_Game_Boy_Advance/master/Named_Boxarts/Chrono Quest (USA).png", PNG_B)
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state()["skipped"], "1")
+        self.assertEqual(pathlib_read(box), PNG_A)
+        # Re-run with overwrite=on replaces existing media
+        self.settings(boxart="on", screenshot="off", overwrite="on", region="us", systems="GBA")
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.state()["found"], "1")
+        self.assertEqual(pathlib_read(box), PNG_B)
+
+    def test_sanitization_and_arcade_gamelist_title(self):
+        self.rom("ARCADE", "mslugx.zip", b"z" * 32)
+        gl = os.path.join(self.games, "Roms", "ARCADE", "gamelist.xml")
+        os.makedirs(os.path.dirname(gl), exist_ok=True)
+        with open(gl, "w") as fh:
+            fh.write('<?xml version="1.0"?>\n<gameList><game><path>./mslugx.zip</path>'
+                     '<name>Metal &amp; Slug: X / Special</name></game></gameList>\n')
+        self.settings(boxart="on", screenshot="off", overwrite="off", region="us", systems="ARCADE")
+        # & : / sanitized to _
+        self.lr.set_png("/raw/MAME/master/Named_Boxarts/Metal _ Slug_ X _ Special.png", PNG_A)
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = self.state()
+        self.assertEqual((st["state"], st["found"], st["failed"]), ("done", "1", "0"))
+        box = os.path.join(self.games, "Roms", "ARCADE", "boxart", "mslugx.png")
+        self.assertEqual(pathlib_read(box), PNG_A)
+
+    def test_tree_api_fallback_region_pick_and_cache_reuse(self):
+        self.rom("GBA", "Star Runner.gba", b"1" * 32)
+        self.rom("GBA", "Wave Rider.gba", b"2" * 32)
+        self.settings(boxart="on", screenshot="off", overwrite="off", region="us", systems="GBA")
+        # Root tree + Named_Boxarts subtree
+        self.lr.set_json("/api/Nintendo_-_Game_Boy_Advance/git/trees/master", {
+            "tree": [{"path": "Named_Boxarts", "sha": "abc123box"}],
+            "truncated": False,
+        })
+        self.lr.set_json("/api/Nintendo_-_Game_Boy_Advance/git/trees/abc123box", {
+            "tree": [
+                {"path": "Star Runner (Europe).png"},
+                {"path": "Star Runner (USA).png"},
+                {"path": "Wave Rider (Europe).png"},
+            ],
+            "truncated": False,
+        })
+        self.lr.set_png("/raw/Nintendo_-_Game_Boy_Advance/master/Named_Boxarts/Star Runner (USA).png", PNG_A)
+        self.lr.set_png("/raw/Nintendo_-_Game_Boy_Advance/master/Named_Boxarts/Wave Rider (Europe).png", PNG_B)
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = self.state()
+        self.assertEqual((st["state"], st["found"], st["failed"]), ("done", "2", "0"))
+        self.assertEqual(pathlib_read(os.path.join(self.games, "Roms", "GBA", "boxart", "Star Runner.png")), PNG_A)
+        self.assertEqual(pathlib_read(os.path.join(self.games, "Roms", "GBA", "boxart", "Wave Rider.png")), PNG_B)
+        # Exactly 2 API calls total (root + subtree), reused across both games
+        api_calls = [p for p in self.lr.reqs() if p.startswith("/api/")]
+        self.assertEqual(api_calls, [
+            "/api/Nintendo_-_Game_Boy_Advance/git/trees/master",
+            "/api/Nintendo_-_Game_Boy_Advance/git/trees/abc123box",
+        ])
+        idx_file = os.path.join(self.games, "PaperPlane", "scraper", "cache", "lr-Nintendo_-_Game_Boy_Advance-box.idx")
+        self.assertTrue(os.path.exists(idx_file))
+        # Third game on a new run reuses cached .idx with ZERO API calls
+        self.lr.clear()
+        self.rom("GBA", "Star Runner (Alt).gba", b"3" * 32)
+        self.lr.set_png("/raw/Nintendo_-_Game_Boy_Advance/master/Named_Boxarts/Star Runner (USA).png", PNG_A)
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([p for p in self.lr.reqs() if p.startswith("/api/")], [])
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

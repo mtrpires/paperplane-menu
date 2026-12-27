@@ -98,6 +98,10 @@ static const char *say(const char *word)
 
 static int run_live(void) { return c.st.run == SCR_RUN_PREPARING || c.st.run == SCR_RUN_RUNNING || c.st.run == SCR_RUN_WAITING; }
 
+static const int g_lr_rows[] = { R_SYSTEMS, R_BOX, R_SHOT, R_OVERWRITE, R_REGION, R_START };
+static int main_count(void) { return pp_scr_keyless() ? (int)(sizeof g_lr_rows / sizeof g_lr_rows[0]) : R_COUNT; }
+static int main_row(int idx) { return pp_scr_keyless() ? g_lr_rows[idx] : idx; }
+
 /* The widest value a main row shows, in columns, its arrows included where Left/Right change it (a name is cut to fit:
  * Not signed in stands for it). */
 static int value_cols(int r)
@@ -141,7 +145,8 @@ int pp_ssc_layout_check(char *why, size_t whylen)
 	snprintf(line, sizeof line, T("Requests today: %lld / %lld"), 99999LL, 99999LL);
 	const int hint_cols = (pp_screen.w - 2 * TEXT_X) / CW - HINT_COLS;
 	PP_LAYOUT_RULE(pp_layout_cols_fit(line, hint_cols) && pp_layout_cols_fit(T("About 3 MB a game"), hint_cols) &&
-	               pp_layout_cols_fit(T("Data: ScreenScraper.fr"), hint_cols), "Scraper: a hint does not fit");
+	               pp_layout_cols_fit(T("Data: ScreenScraper.fr"), hint_cols) &&
+	               pp_layout_cols_fit(T("Data: Libretro Thumbnails"), hint_cols), "Scraper: a hint does not fit");
 	for (size_t i = 0; i < sizeof g_says / sizeof g_says[0]; i++)
 		PP_LAYOUT_RULE(pp_layout_line_fits(pp_tr(g_says[i].text), (int)pp_text_cols(pp_tr(g_says[i].text)), pp_screen.w - 2 * TEXT_X),
 		               "Scraper: a message does not fit");
@@ -316,7 +321,7 @@ static void open_keyboard(int password)
 
 static int start(void)
 {
-	if (!c.signed_in) {
+	if (!pp_scr_keyless() && !c.signed_in) {
 		c.msg = say("noaccount");
 		return SSC_KEEP;
 	}
@@ -363,13 +368,16 @@ static void toggle_system(int i)
 
 static int main_key(enum pp_btn b, int repeating)
 {
-	if (move(&c.sel, &c.top, R_COUNT, MAIN_ROWS, b, repeating)) return SSC_KEEP;
+	int n = main_count();
+	if (c.sel >= n) c.sel = n - 1;
+	if (move(&c.sel, &c.top, n, MAIN_ROWS, b, repeating)) return SSC_KEEP;
 	if (b == B_B || b == B_START) {
 		pp_ssc_close();
 		return SSC_CLOSED;
 	}
 	int dir = b == B_LEFT ? -1 : b == B_RIGHT || b == B_A ? 1 : 0;
-	switch (c.sel) {
+	int r = main_row(c.sel);
+	switch (r) {
 	case R_ACCOUNT:
 		if (b == B_A) {
 			if (!pp_wifi_connected()) {
@@ -410,7 +418,7 @@ static int main_key(enum pp_btn b, int repeating)
 		break;
 	default:
 		if (dir) {
-			int t = c.sel - R_BOX;
+			int t = r - R_BOX;
 			c.set.tick[t] = !c.set.tick[t];
 			c.set_changed = 1;
 		}
@@ -504,12 +512,14 @@ const char *pp_ssc_title(void)
 const char *pp_ssc_hints(void)
 {
 	switch (c.page) {
-	case PG_MAIN:
-		if (c.sel == R_ACCOUNT) return c.signed_in ? T("A Open    X Sign out    B Back") : T("A Open    B Back");
-		if (c.sel == R_SYSTEMS) return T("A Open    B Back");
-		if (c.sel == R_START) return T("A Start    B Back");
-		if (c.sel == R_REGION) return T("A Open    Left/Right Change    B Back");
+	case PG_MAIN: {
+		int mr = main_row(c.sel < main_count() ? c.sel : 0);
+		if (mr == R_ACCOUNT) return c.signed_in ? T("A Open    X Sign out    B Back") : T("A Open    B Back");
+		if (mr == R_SYSTEMS) return T("A Open    B Back");
+		if (mr == R_START) return T("A Start    B Back");
+		if (mr == R_REGION) return T("A Open    Left/Right Change    B Back");
 		return T("Left/Right Change    B Back");
+	}
 	case PG_SYSTEMS: return T("A Select    X All    B Back");
 	case PG_REGION: return T("A Select    B Back");
 	case PG_KB_USER: case PG_KB_PASS: return pp_kb_hints(&c.kb);
@@ -585,24 +595,28 @@ static void draw_hint(const char *text, int warn)
 static void draw_main(void)
 {
 	char v[96];
-	int rows = MAIN_ROWS;
+	int rows = MAIN_ROWS, total = main_count();
+	if (c.sel >= total) c.sel = total - 1;
 	if (c.sel >= c.top + rows) c.top = c.sel - rows + 1;
 	if (c.top > c.sel) c.top = c.sel;
-	for (int i = 0; i < rows && c.top + i < R_COUNT; i++) {
-		int r = c.top + i, sel = r == c.sel;
+	for (int i = 0; i < rows && c.top + i < total; i++) {
+		int idx = c.top + i, r = main_row(idx), sel = idx == c.sel;
 		main_value(r, v, sizeof v, sel);
 		const char *label = r == R_START && c.job_left ? T("Resume") : pp_tr(g_labels[r]);
 		draw_row(LIST_Y + i * ROW_H, label, v, sel, 1);
 	}
-	draw_scroll(R_COUNT, rows, c.top, LIST_Y);
+	draw_scroll(total, rows, c.top, LIST_Y);
 	if (c.msg) {
 		draw_hint(pp_tr(c.msg), 1);
 		return;
 	}
 	char hint[96];
-	if (c.sel == R_ACCOUNT && c.signed_in && c.max > 0 && c.today >= 0)
+	int mr = main_row(c.sel);
+	if (pp_scr_keyless())
+		snprintf(hint, sizeof hint, "%s", T("Data: Libretro Thumbnails"));
+	else if (mr == R_ACCOUNT && c.signed_in && c.max > 0 && c.today >= 0)
 		snprintf(hint, sizeof hint, T("Requests today: %lld / %lld"), c.today, c.max);
-	else if (c.sel == R_VIDEO)
+	else if (mr == R_VIDEO)
 		snprintf(hint, sizeof hint, "%s", T("About 3 MB a game"));
 	else
 		snprintf(hint, sizeof hint, "%s", T("Data: ScreenScraper.fr"));

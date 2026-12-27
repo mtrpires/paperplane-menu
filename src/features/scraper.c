@@ -24,24 +24,37 @@ static const char *bin(void) { return pp_env("PP_SCRAPE", SCR_BIN); }
 static const char *run_dir(void) { return pp_env("PP_SCRAPE_RUN", "/run/ppscrape"); }
 
 static atomic_int g_available = 0;
+static atomic_int g_keyless = 0;
 static int g_checked;
 
 int pp_scr_available(void) { return atomic_load(&g_available); }
+int pp_scr_keyless(void) { return atomic_load(&g_keyless); }
+
+static int run_probe(const char *flag)
+{
+	char *argv[] = { (char *)bin(), (char *)flag, NULL };
+	pid_t pid = pp_helper_spawn(argv, -1, -1);
+	int st = 0;
+	if (pid > 0) {
+		while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+	}
+	return pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
 
 void pp_scr_check(void)
 {
 	if (g_checked) return;
 	g_checked = 1;
 	if (!pp_wifi_available() || access(bin(), X_OK)) return;
-	char *argv[] = { (char *)bin(), "--has-key", NULL };
-	pid_t pid = pp_helper_spawn(argv, -1, -1);
-	int st = 0;
-	if (pid > 0) {
-		while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+	int ok = run_probe("--has-key");
+	int keyless = 0;
+	if (!ok && run_probe("--has-libretro")) {
+		ok = 1;
+		keyless = 1;
 	}
-	int ok = pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+	atomic_store(&g_keyless, keyless);
 	atomic_store(&g_available, ok);
-	pp_log_event("scraper", "available=%d", ok);
+	pp_log_event("scraper", "available=%d keyless=%d", ok, keyless);
 }
 
 /* ---- the choices ---- */
@@ -313,7 +326,9 @@ int pp_scr_job_left(void)
 int pp_scr_start(const char *lang)
 {
 	if (g_run > 0) return -1;
-	char *argv[] = { (char *)bin(), "start", "--lang", (char *)lang, NULL };
+	char *argv_ss[] = { (char *)bin(), "start", "--lang", (char *)lang, NULL };
+	char *argv_lr[] = { (char *)bin(), "start", "--source", "libretro", "--lang", (char *)lang, NULL };
+	char **argv = pp_scr_keyless() ? argv_lr : argv_ss;
 	char st[700];
 	snprintf(st, sizeof st, "%s/state", run_dir());
 	unlink(st); /* the last run's: the new one writes its own at once */

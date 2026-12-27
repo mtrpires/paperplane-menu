@@ -24,6 +24,7 @@
 /* The image has the scraper: Wi-Fi, the program, and a program built with a developer key (pp-scrape --has-key, run
  * once a boot by pp_scr_check, when Settings first opens). 0 until then. */
 int pp_scr_available(void);
+int pp_scr_keyless(void);
 void pp_scr_check(void);
 
 /* ---- the choices: GAMES PaperPlane/scraper/settings.txt ---- */

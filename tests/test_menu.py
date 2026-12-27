@@ -5823,6 +5823,7 @@ run=$PP_SCRAPE_RUN
 mkdir -p "$run"
 case $1 in
   --has-key) [ -n "$FAKE_SCR_NOKEY" ] && exit 3; exit 0 ;;
+  --has-libretro) [ -n "$FAKE_SCR_LIBRETRO" ] && exit 0; exit 64 ;;
   signin)
     IFS= read -r user; IFS= read -r pass
     echo "signin args=$# user=$user pass_len=${#pass}" >>"$run/calls"
@@ -5896,6 +5897,16 @@ class TestScraper(WifiCase):
             return []
         with open(p) as fh:
             return fh.read().splitlines()
+
+    def test_keyless_libretro_mode(self):
+        r = self.go("waitall\npress START\nquit\n", env={"FAKE_SCR_NOKEY": "1", "FAKE_SCR_LIBRETRO": "1"})
+        self.assertIn("scraper", settings_rows(r.stdout))
+        self.assertIn("scraper available=1 keyless=1", r.stdout)
+        # In keyless mode, row 0 is Systems, row 5 (or UP from 0) is Start; no Account sign-in needed.
+        r = self.go("waitall\n" + SCR_OPEN + "press UP\npress A\nwaitlog run=2\npress B\nwaitlog scraper_screen close\nquit\n",
+                    env={"FAKE_SCR_NOKEY": "1", "FAKE_SCR_LIBRETRO": "1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.scr_calls(), ["start start --source libretro --lang en"])
 
     def test_the_row_needs_wifi_and_a_key(self):
         r = self.go("waitall\npress START\nquit\n")
