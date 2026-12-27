@@ -12,6 +12,15 @@ void test_portmouse(void)
 	CHECK(pp_pm_norm_axis(1800, -1800, 1800) == 1.0f);
 	CHECK(pp_pm_norm_axis(-1800, -1800, 1800) == -1.0f);
 
+	/* Off-center resting ADC calibration (R36S reports ~415-422 vs nominal 512) */
+	CHECK(pp_pm_norm_axis_cal(415, 0, 1023, 415) == 0.0f);
+	{
+		float jitter = pp_pm_norm_axis_cal(422, 0, 1023, 415);
+		CHECK(jitter > 0.0f && jitter < PP_PM_DZ_MOVE);
+	}
+	/* Bogus center (>35% from midpoint) falls back to nominal midpoint */
+	CHECK(pp_pm_norm_axis_cal(512, 0, 1023, 1000) < 0.01f && pp_pm_norm_axis_cal(512, 0, 1023, 1000) > -0.01f);
+
 	/* L3+R3 hold shorter than 600ms does not toggle */
 	s.l3 = s.r3 = 1;
 	pp_pm_step(&s, 1000, &o);
@@ -19,22 +28,31 @@ void test_portmouse(void)
 	pp_pm_step(&s, 1500, &o);
 	CHECK(!s.active && !o.toggled_on);
 
-	/* Holding past 600ms toggles ON and latches until released */
+	/* Holding past 600ms toggles ON and defers EVIOCGRAB until buttons release */
 	pp_pm_step(&s, 1600, &o);
-	CHECK(s.active && o.toggled_on);
+	CHECK(s.active && o.toggled_on && s.grab_pending && !o.grab_now);
+	/* While buttons still held, mouse events are suppressed and grab remains pending */
+	s.lx = 1.0f;
+	s.btn_a = 1;
+	pp_pm_step(&s, 1700, &o);
+	CHECK(s.grab_pending && !o.grab_now && o.dx == 0 && !o.left_changed);
+	s.btn_a = 0;
+	s.lx = 0.0f;
 	pp_pm_step(&s, 2500, &o);
-	CHECK(s.active && !o.toggled_off);
+	CHECK(s.active && !o.toggled_off && s.grab_pending && !o.grab_now);
 
-	/* Release L3+R3 clears latch */
+	/* Release L3+R3 clears latch and triggers grab_now */
 	s.l3 = s.r3 = 0;
 	pp_pm_step(&s, 2600, &o);
-	CHECK(s.active);
+	CHECK(s.active && !s.grab_pending && o.grab_now);
 
-	/* Deadzone ignores small drift */
-	s.lx = 0.10f;
-	s.ly = -0.10f;
+	/* Deadzone ignores small drift (including R36S off-center jitter and 0.25 scroll drift) */
+	s.lx = 0.16f;
+	s.ly = -0.16f;
+	s.ry = -0.25f;
 	pp_pm_step(&s, 2616, &o);
-	CHECK(o.dx == 0 && o.dy == 0);
+	CHECK(o.dx == 0 && o.dy == 0 && o.wheel_y == 0);
+	s.ry = 0.0f;
 
 	/* Full right moves positively; slow/fast scale properly */
 	s.lx = 1.0f;
@@ -88,4 +106,18 @@ void test_portmouse(void)
 	CHECK(o.left_changed && o.left == 0);
 	CHECK(o.right_changed && o.right == 0);
 	CHECK(o.middle_changed && o.middle == 0);
+
+	/* Grab fallback timeout fires after 1500ms even if a button remains held */
+	pp_pm_init(&s);
+	s.l3 = s.r3 = 1;
+	pp_pm_step(&s, 1000, &o);
+	pp_pm_step(&s, 1600, &o);
+	CHECK(s.active && s.grab_pending && !o.grab_now);
+	s.l3 = 0;
+	s.r3 = 0;
+	s.btn_a = 1;
+	pp_pm_step(&s, 3000, &o);
+	CHECK(s.grab_pending && !o.grab_now);
+	pp_pm_step(&s, 3100, &o);
+	CHECK(!s.grab_pending && o.grab_now);
 }

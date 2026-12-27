@@ -94,8 +94,27 @@ static int create_uinput_mouse(void)
 }
 
 struct axis_info {
-	int ok, min, max;
+	int ok, min, max, center;
 };
+
+static void calibrate_axes(int fd, struct axis_info ax[4])
+{
+	static const int codes[4] = { ABS_X, ABS_Y, ABS_RX, ABS_RY };
+	for (int i = 0; i < 4; i++) {
+		if (!ax[i].ok) continue;
+		int mid = (ax[i].min + ax[i].max) / 2;
+		float half = 0.5f * (float)(ax[i].max - ax[i].min);
+		struct input_absinfo ai;
+		memset(&ai, 0, sizeof ai);
+		if (ioctl(fd, EVIOCGABS(codes[i]), &ai) == 0 &&
+		    (float)(ai.value - mid) <= 0.35f * half &&
+		    (float)(mid - ai.value) <= 0.35f * half) {
+			ax[i].center = ai.value;
+		} else {
+			ax[i].center = mid;
+		}
+	}
+}
 
 static int open_gamepad(struct axis_info ax[4])
 {
@@ -126,6 +145,7 @@ static int open_gamepad(struct axis_info ax[4])
 					ax[i].ok = 1;
 					ax[i].min = ai.minimum;
 					ax[i].max = ai.maximum;
+					ax[i].center = (ai.minimum + ai.maximum) / 2;
 				} else {
 					ax[i].ok = 0;
 				}
@@ -166,10 +186,10 @@ static void apply_event(struct pp_pm_state *s, const struct axis_info ax[4], con
 		default: break;
 		}
 	} else if (ev->type == EV_ABS) {
-		if (ev->code == ABS_X && ax[0].ok) s->lx = pp_pm_norm_axis(ev->value, ax[0].min, ax[0].max);
-		else if (ev->code == ABS_Y && ax[1].ok) s->ly = pp_pm_norm_axis(ev->value, ax[1].min, ax[1].max);
-		else if (ev->code == ABS_RX && ax[2].ok) s->rx = pp_pm_norm_axis(ev->value, ax[2].min, ax[2].max);
-		else if (ev->code == ABS_RY && ax[3].ok) s->ry = pp_pm_norm_axis(ev->value, ax[3].min, ax[3].max);
+		if (ev->code == ABS_X && ax[0].ok) s->lx = pp_pm_norm_axis_cal(ev->value, ax[0].min, ax[0].max, ax[0].center);
+		else if (ev->code == ABS_Y && ax[1].ok) s->ly = pp_pm_norm_axis_cal(ev->value, ax[1].min, ax[1].max, ax[1].center);
+		else if (ev->code == ABS_RX && ax[2].ok) s->rx = pp_pm_norm_axis_cal(ev->value, ax[2].min, ax[2].max, ax[2].center);
+		else if (ev->code == ABS_RY && ax[3].ok) s->ry = pp_pm_norm_axis_cal(ev->value, ax[3].min, ax[3].max, ax[3].center);
 		else if (ev->code == ABS_HAT0X) s->dpad_x = ev->value < 0 ? -1 : ev->value > 0 ? 1 : 0;
 		else if (ev->code == ABS_HAT0Y) s->dpad_y = ev->value < 0 ? -1 : ev->value > 0 ? 1 : 0;
 	}
@@ -210,13 +230,15 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	calibrate_axes(pad_fd, ax);
+
 	struct pp_pm_state st;
 	pp_pm_init(&st);
 	struct pollfd pfd = { .fd = pad_fd, .events = POLLIN };
 	int grabbed = 0;
 
 	while (!g_stop) {
-		int timeout = (st.active || (st.l3 && st.r3)) ? (int)PP_PM_TICK_MS : 100;
+		int timeout = (st.active || st.grab_pending || (st.l3 && st.r3)) ? (int)PP_PM_TICK_MS : 100;
 		int pr = poll(&pfd, 1, timeout);
 		if (pr > 0 && (pfd.revents & POLLIN)) {
 			struct input_event evs[32];
@@ -233,12 +255,16 @@ int main(int argc, char **argv)
 		pp_pm_step(&st, now_ms(), &out);
 
 		if (out.toggled_on) {
-			if (!grabbed && ioctl(pad_fd, EVIOCGRAB, 1) == 0) grabbed = 1;
 			write_state(state_path, 1);
 			emit(ufd, EV_REL, REL_X, 1);
 			emit_syn(ufd);
 			emit(ufd, EV_REL, REL_X, -1);
 			emit_syn(ufd);
+		}
+		if (out.grab_now) {
+			calibrate_axes(pad_fd, ax);
+			st.lx = st.ly = st.rx = st.ry = 0.0f;
+			if (!grabbed && ioctl(pad_fd, EVIOCGRAB, 1) == 0) grabbed = 1;
 		}
 		if (out.left_changed) emit(ufd, EV_KEY, BTN_LEFT, out.left);
 		if (out.right_changed) emit(ufd, EV_KEY, BTN_RIGHT, out.right);

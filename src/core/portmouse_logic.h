@@ -5,17 +5,20 @@
 
 #include <stdint.h>
 
-#define PP_PM_HOLD_MS     600u
-#define PP_PM_TICK_MS      16u
-#define PP_PM_DZ_MOVE     0.15f
-#define PP_PM_DZ_SCROLL   0.20f
-#define PP_PM_MAX_PX     10.0f
-#define PP_PM_SLOW_SCALE  0.40f
-#define PP_PM_FAST_SCALE  2.00f
-#define PP_PM_SCROLL_MS   90u
+#define PP_PM_HOLD_MS          600u
+#define PP_PM_GRAB_FALLBACK_MS 1500u
+#define PP_PM_TICK_MS          16u
+#define PP_PM_DZ_MOVE          0.18f
+#define PP_PM_DZ_SCROLL        0.30f
+#define PP_PM_MAX_PX           10.0f
+#define PP_PM_SLOW_SCALE       0.40f
+#define PP_PM_FAST_SCALE       2.00f
+#define PP_PM_SCROLL_MS        90u
 
 struct pp_pm_state {
 	int active;
+	int grab_pending;
+	uint64_t grab_since_ms;
 	int l3, r3, combo_latched;
 	uint64_t combo_since_ms;
 	int start, select;
@@ -30,6 +33,7 @@ struct pp_pm_state {
 struct pp_pm_step {
 	int toggled_on;
 	int toggled_off;
+	int grab_now;
 	int dx, dy;
 	int wheel_x, wheel_y; /* Linux REL_HWHEEL / REL_WHEEL (+1 = up) */
 	int left_changed, left;
@@ -39,6 +43,7 @@ struct pp_pm_step {
 
 void pp_pm_init(struct pp_pm_state *s);
 float pp_pm_norm_axis(int val, int amin, int amax);
+float pp_pm_norm_axis_cal(int val, int amin, int amax, int center);
 void pp_pm_step(struct pp_pm_state *s, uint64_t now_ms, struct pp_pm_step *out);
 
 #endif

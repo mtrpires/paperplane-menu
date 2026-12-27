@@ -10,15 +10,30 @@ void pp_pm_init(struct pp_pm_state *s)
 	memset(s, 0, sizeof *s);
 }
 
-float pp_pm_norm_axis(int val, int amin, int amax)
+float pp_pm_norm_axis_cal(int val, int amin, int amax, int center)
 {
 	if (amax <= amin) return 0.0f;
 	float mid = 0.5f * (float)(amin + amax);
 	float half = 0.5f * (float)(amax - amin);
-	float v = ((float)val - mid) / half;
+	float c = (float)center;
+	/* Ignore bogus resting centers (e.g. stick held deflected at startup). */
+	if (fabsf(c - mid) > 0.35f * half) c = mid;
+	float v;
+	if ((float)val >= c) {
+		float span = (float)amax - c;
+		v = span > 0.0f ? ((float)val - c) / span : 0.0f;
+	} else {
+		float span = c - (float)amin;
+		v = span > 0.0f ? ((float)val - c) / span : 0.0f;
+	}
 	if (v < -1.0f) return -1.0f;
 	if (v > 1.0f) return 1.0f;
 	return v;
+}
+
+float pp_pm_norm_axis(int val, int amin, int amax)
+{
+	return pp_pm_norm_axis_cal(val, amin, amax, (amin + amax) / 2);
 }
 
 static float curve(float v, float dz)
@@ -37,6 +52,14 @@ static void sync_buttons(struct pp_pm_state *s, int nl, int nr, int nm, struct p
 	if (nm != s->out_middle) { s->out_middle = nm; out->middle_changed = 1; out->middle = nm; }
 }
 
+static int any_button_held(const struct pp_pm_state *s)
+{
+	return s->l3 || s->r3 || s->start || s->select ||
+	       s->btn_a || s->btn_b || s->btn_x ||
+	       s->btn_l1 || s->btn_r1 || s->btn_l2 || s->btn_r2 ||
+	       s->dpad_x || s->dpad_y;
+}
+
 void pp_pm_step(struct pp_pm_state *s, uint64_t now_ms, struct pp_pm_step *out)
 {
 	memset(out, 0, sizeof *out);
@@ -50,8 +73,12 @@ void pp_pm_step(struct pp_pm_state *s, uint64_t now_ms, struct pp_pm_step *out)
 				s->active = !s->active;
 				s->acc_x = s->acc_y = 0.0f;
 				if (s->active) {
+					s->grab_pending = 1;
+					s->grab_since_ms = now_ms ? now_ms : 1;
 					out->toggled_on = 1;
 				} else {
+					s->grab_pending = 0;
+					s->grab_since_ms = 0;
 					out->toggled_off = 1;
 					sync_buttons(s, 0, 0, 0, out);
 				}
@@ -67,10 +94,24 @@ void pp_pm_step(struct pp_pm_state *s, uint64_t now_ms, struct pp_pm_step *out)
 
 	if (s->start && s->select) {
 		s->active = 0;
+		s->grab_pending = 0;
+		s->grab_since_ms = 0;
 		s->acc_x = s->acc_y = 0.0f;
 		s->combo_latched = 1;
 		out->toggled_off = 1;
 		sync_buttons(s, 0, 0, 0, out);
+		return;
+	}
+
+	/* Defer EVIOCGRAB until buttons/d-pad are released so the game never sees stuck inputs. */
+	if (s->grab_pending) {
+		if (!any_button_held(s) ||
+		    (now_ms >= s->grab_since_ms && now_ms - s->grab_since_ms >= PP_PM_GRAB_FALLBACK_MS)) {
+			s->grab_pending = 0;
+			s->grab_since_ms = 0;
+			s->acc_x = s->acc_y = 0.0f;
+			out->grab_now = 1;
+		}
 		return;
 	}
 
