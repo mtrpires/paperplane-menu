@@ -135,6 +135,7 @@ int pp_wifi_parse_summary(const char *text, size_t len, struct pp_wifi_summary *
 {
 	memset(s, 0, sizeof *s);
 	s->valid = 1;
+	s->present = 1;
 	const char *p = text, *end = text + len;
 	while (p < end) {
 		const char *nl = memchr(p, '\n', (size_t)(end - p));
@@ -152,6 +153,7 @@ int pp_wifi_parse_summary(const char *text, size_t len, struct pp_wifi_summary *
 			else if (K("ssid_hex")) pp_ssid_from_hex(v, vn, &s->ssid);
 			else if (K("ip")) copy_word(s->ip, sizeof s->ip, v, vn);
 			else if (K("connected")) s->connected = V("1");
+			else if (K("present")) s->present = !V("0");
 			else if (K("scan")) s->scan = V("running") ? SCAN_RUNNING : V("done") ? SCAN_DONE : V("failed") ? SCAN_FAILED : SCAN_IDLE;
 			else if (K("scan_count")) s->scan_count = to_int(v, vn, 0);
 			else if (K("connect")) s->connect = V("running") ? CONN_RUNNING : V("associated") ? CONN_ASSOCIATED
@@ -170,7 +172,7 @@ int pp_wifi_parse_summary(const char *text, size_t len, struct pp_wifi_summary *
 
 enum pp_wifi_icon pp_wifi_icon_for(const struct pp_wifi_summary *s)
 {
-	if (!s->valid) return ICON_NONE;
+	if (!s->valid || !s->present) return ICON_NONE;
 	if (s->wifi == WIFI_ON && s->connected) return ICON_CONNECTED;
 	if (s->wifi == WIFI_ON || s->wifi == WIFI_STARTING || s->wifi == WIFI_STOPPING) return ICON_ON;
 	return ICON_NONE;
@@ -279,6 +281,52 @@ static ssize_t read_small(const char *name, char *buf, size_t cap)
 	return (ssize_t)got;
 }
 
+static int usb_iface_absent(void)
+{
+#ifdef PP_HOST
+	const char *sys_override = getenv("PP_PPWIFI_SYS");
+	if (!sys_override || !sys_override[0]) return 0;
+#else
+	const char *sys_override = getenv("PP_PPWIFI_SYS");
+#endif
+	static atomic_int init = 0;
+	static int is_usb = 0;
+	static char iface[32] = "wlan0";
+	if (!atomic_load(&init)) {
+		char conf[512];
+		int fd = open(pp_env("PP_PPWIFI_CONF", "/etc/ppwifi/device.conf"), O_RDONLY | O_CLOEXEC);
+		if (fd >= 0) {
+			ssize_t n = read(fd, conf, sizeof conf - 1);
+			close(fd);
+			if (n > 0) {
+				conf[n] = 0;
+				const char *p = conf;
+				while (*p) {
+					if (!strncmp(p, "PPWIFI_USB_ID=", 14)) {
+						const char *v = p + 14;
+						if (*v && *v != '\n' && *v != '\r') is_usb = 1;
+					} else if (!strncmp(p, "PPWIFI_IFACE=", 13)) {
+						const char *v = p + 13;
+						size_t len = strcspn(v, "\r\n");
+						if (len > 0 && len < sizeof iface) {
+							memcpy(iface, v, len);
+							iface[len] = 0;
+						}
+					}
+					const char *nl = strchr(p, '\n');
+					p = nl ? nl + 1 : p + strlen(p);
+				}
+			}
+		}
+		atomic_store(&init, 1);
+	}
+	if (!is_usb) return 0;
+	const char *sys = sys_override && sys_override[0] ? sys_override : "/sys";
+	char netpath[128];
+	snprintf(netpath, sizeof netpath, "%s/class/net/%s", sys, iface);
+	return access(netpath, F_OK) != 0;
+}
+
 int pp_wifi_read_summary(struct pp_wifi_summary *s)
 {
 	struct pp_wifi_summary n;
@@ -286,6 +334,10 @@ int pp_wifi_read_summary(struct pp_wifi_summary *s)
 	memset(&n, 0, sizeof n);
 	ssize_t got = pp_wifi_available() ? read_small("summary", buf, sizeof buf) : -1;
 	if (got >= 0) pp_wifi_parse_summary(buf, (size_t)got, &n);
+	if (n.valid && usb_iface_absent()) {
+		n.present = 0;
+		n.connected = 0;
+	}
 	int changed = memcmp(&n, s, sizeof n) != 0;
 	*s = n;
 	return changed;

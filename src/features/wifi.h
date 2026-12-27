@@ -39,6 +39,7 @@ struct pp_wifi_summary {
 	struct pp_ssid ssid;
 	char ip[48];
 	int connected;
+	int present;   /* 1 unless removable adapter is absent */
 	int scan;      /* enum pp_wifi_scan */
 	int scan_count;
 	int connect;   /* enum pp_wifi_conn */

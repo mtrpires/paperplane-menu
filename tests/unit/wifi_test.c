@@ -17,6 +17,17 @@ void test_wifi_parse(void)
 	CHECK_EQ(w.scan, SCAN_DONE); CHECK_EQ(w.scan_count, 7);
 	CHECK_EQ(w.connect, CONN_FAILED); CHECK_EQ(w.connect_ssid.len, 2); CHECK_STR(w.reason, "wrong_password");
 	CHECK_EQ(pp_wifi_icon_for(&w), ICON_CONNECTED);
+	CHECK_EQ(w.present, 1);
+	/* Removable USB adapter absent: hide icon even if wifi=on or connected=1. */
+	t = "wifi=on\nconnected=0\npresent=0\n";
+	pp_wifi_parse_summary(t, strlen(t), &w);
+	CHECK_EQ(w.present, 0); CHECK_EQ(pp_wifi_icon_for(&w), ICON_NONE);
+	t = "wifi=on\nconnected=1\npresent=0\n";
+	pp_wifi_parse_summary(t, strlen(t), &w);
+	CHECK_EQ(w.present, 0); CHECK_EQ(pp_wifi_icon_for(&w), ICON_NONE);
+	t = "wifi=on\nconnected=0\npresent=1\n";
+	pp_wifi_parse_summary(t, strlen(t), &w);
+	CHECK_EQ(w.present, 1); CHECK_EQ(pp_wifi_icon_for(&w), ICON_ON);
 	/* Not on: nothing connected, whatever a line says. */
 	t = "wifi=stopping\nconnected=1\nip=192.0.2.20/24\nssid_hex=41\n";
 	pp_wifi_parse_summary(t, strlen(t), &w);
