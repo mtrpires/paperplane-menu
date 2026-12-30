@@ -557,7 +557,7 @@ class TestSettingsRows(Ports, WifiBase):
     the time, file transfer and the PortMaster installer: "Install PortMaster" after File transfer while PortMaster.sh is
     missing."""
     WITH_PM = ["tab-general", "volume", "brightness", "button-sounds", "screensaver", "screensaver-sound", "screen-off", "sleep-after", "auto-off", "power-button",
-               "resume-game", "game-switcher", "focus", "clock", "time-zone", "time-auto", "language", "diag-logs", "about",
+               "resume-game", "game-switcher", "focus", "graphics-backend", "clock", "time-zone", "time-auto", "language", "diag-logs", "about",
                "tab-appearance", "theme", "background", "accent", "font", "text-size", "game-video", "game-video-audio", "menu-controls",
                "tab-network", "wifi",
                "tab-apps", "files", "xfer", "portmaster", "ra-menu", "ra-reset", "input-test"]

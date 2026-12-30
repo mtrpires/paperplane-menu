@@ -17,7 +17,7 @@ TRIXIE_IMG="$(sdk_tag glibc retroarch)"
 # link names: packages/debian-sets/gl-build-debs.json). Each tree is checked by its listing's SHA-256 (the manifest's
 # tree.listing_sha256), and GLVND_MOUNTS mounts its root at /mesa/glvnd or /mesa/gl-build.
 MESA_TARBALL=${MESA_TARBALL:-}
-MESA_SHA256=a4196509855cd493e451048e5c7103601181941b50ad86e4c0c4fa29fe705433
+MESA_SHA256=f7512f7d796551d87ce13c5f41299209e2411725c4d82ba518009642fd77d5b3
 GLVND_DIR=${GLVND_DIR:-}
 GLVND_LISTING=0bff9951ee1a8e8d03cc63b4929f73a2faa81a7493aaf208c33ee13fe8dfd42a
 GL_BUILD_DIR=${GL_BUILD_DIR:-}

@@ -54,7 +54,7 @@ static void sync_buttons(struct pp_pm_state *s, int nl, int nr, int nm, struct p
 
 static int any_button_held(const struct pp_pm_state *s)
 {
-	return s->l3 || s->r3 || s->start || s->select ||
+	return s->l3 || s->r3 || s->start || s->select || s->fn ||
 	       s->btn_a || s->btn_b || s->btn_x ||
 	       s->btn_l1 || s->btn_r1 || s->btn_l2 || s->btn_r2 ||
 	       s->dpad_x || s->dpad_y;
@@ -63,6 +63,30 @@ static int any_button_held(const struct pp_pm_state *s)
 void pp_pm_step(struct pp_pm_state *s, uint64_t now_ms, struct pp_pm_step *out)
 {
 	memset(out, 0, sizeof *out);
+
+	/* Global port-quit combo: hold Start+Select or FN+Start for PP_PM_QUIT_HOLD_MS. */
+	int quit_combo = (s->start && s->select) || (s->fn && s->start);
+	if (quit_combo) {
+		if (!s->quit_fired) {
+			if (!s->quit_since_ms) s->quit_since_ms = now_ms ? now_ms : 1;
+			else if (now_ms >= s->quit_since_ms && now_ms - s->quit_since_ms >= PP_PM_QUIT_HOLD_MS) {
+				s->quit_fired = 1;
+				s->quit_since_ms = 0;
+				out->quit_port = 1;
+				if (s->active) {
+					s->active = 0;
+					s->grab_pending = 0;
+					s->grab_since_ms = 0;
+					s->acc_x = s->acc_y = 0.0f;
+					out->toggled_off = 1;
+					sync_buttons(s, 0, 0, 0, out);
+				}
+			}
+		}
+		return;
+	}
+	s->quit_since_ms = 0;
+	s->quit_fired = 0;
 
 	if (s->l3 && s->r3) {
 		if (!s->combo_latched) {
@@ -91,17 +115,6 @@ void pp_pm_step(struct pp_pm_state *s, uint64_t now_ms, struct pp_pm_step *out)
 	}
 
 	if (!s->active) return;
-
-	if (s->start && s->select) {
-		s->active = 0;
-		s->grab_pending = 0;
-		s->grab_since_ms = 0;
-		s->acc_x = s->acc_y = 0.0f;
-		s->combo_latched = 1;
-		out->toggled_off = 1;
-		sync_buttons(s, 0, 0, 0, out);
-		return;
-	}
 
 	/* Defer EVIOCGRAB until buttons/d-pad are released so the game never sees stuck inputs. */
 	if (s->grab_pending) {

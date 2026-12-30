@@ -185,7 +185,8 @@ class TestPspEmulatorRow(Psp):
         r = self.go("wait\nwaitall\npress START\nquit\n")
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         rows = self.rows(r.stdout)
-        self.assertEqual(rows[rows.index("game-switcher") + 1:rows.index("game-switcher") + 4], ["focus", "psp-emulator", "clock"])
+        self.assertEqual(rows[rows.index("game-switcher") + 1:rows.index("game-switcher") + 5],
+                         ["focus", "psp-emulator", "graphics-backend", "clock"])
         downs = "press DOWN\n" * rows.index("psp-emulator")
         r = self.go("wait\nwaitall\npress START\n" + downs + "snap psp-row\npress RIGHT\nwaitlog settings_saved\n"
                     "snap psp-row-retroarch\nquit\n")
@@ -266,12 +267,13 @@ class TestPspLaunch(Psp):
         ini = read(os.path.join(self.system, "ppsspp.ini"))
         for line in ("FirstRun = False", "AskForExitConfirmationAfterSeconds = 0", "CPUCore = 1", "FastMemoryAccess = True",
                      "GraphicsBackend = 0 (OPENGL)", "InternalResolution = 1", "FrameSkip = 1", "AutoFrameSkip = True",
-                     "SkipBufferEffects = False", "BloomHack = 3", "SkipGPUReadbackMode = 1", "TexScalingLevel = 1",
-                     "TexDeposterize = False", "AnisotropyLevel = 0", "TextureFiltering = 1",
-                     "RenderDuplicateFrames = False", "[Control]\nAllowMappingCombos = True",
+                     "SkipBufferEffects = False", "DepthRasterMode = 2", "BloomHack = 3", "SkipGPUReadbackMode = 1",
+                     "TexScalingLevel = 1", "TexDeposterize = False", "AnisotropyLevel = 0", "TextureFiltering = 1",
+                     "ReplaceTextures = False", "RenderDuplicateFrames = False", "[Control]\nAllowMappingCombos = True",
                      "AutoLoadSaveState = 2", "UIScaleFactor = -3"):
             self.assertIn(line + "\n", ini)
         self.assertIn("launcher wrote ppsspp.ini", self.log())
+        self.assertTrue(os.path.exists(os.path.join(self.system, ".pp-104-defaults")))
         # What the player changes in PPSSPP stays: the file is never written again.
         write(os.path.join(self.system, "ppsspp.ini"), "[Graphics]\nInternalResolution = 2\n")
         write(os.path.join(self.system, "FailedGraphicsBackends.txt"), "OPENGL\n")
@@ -288,6 +290,45 @@ class TestPspLaunch(Psp):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertIn("GraphicsBackend = 0 (OPENGL)\n", read(os.path.join(self.system, "ppsspp.ini")))
         self.assertIn("launcher wrote ppsspp.ini", self.log())
+
+    def test_v0_1_104_defaults_migrated_once(self):
+        """Existing v0.1.103 LF and CRLF ppsspp.ini files migrate DepthRasterMode/ReplaceTextures once only."""
+        self.standalone()
+        marker = os.path.join(self.system, ".pp-104-defaults")
+        ini_path = os.path.join(self.system, "ppsspp.ini")
+        # LF file with old DepthRasterMode and missing ReplaceTextures
+        os.makedirs(self.system, exist_ok=True)
+        with open(ini_path, "wb") as fh:
+            fh.write(b"[General]\nFirstRun = False\n[Graphics]\nInternalResolution = 2\nDepthRasterMode = 0\n[Control]\nAllowMappingCombos = True\n")
+        if os.path.exists(marker):
+            os.unlink(marker)
+        r = self.go(LAUNCH)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        got = read_bytes(ini_path)
+        self.assertNotIn(b"\r", got)
+        self.assertIn(b"InternalResolution = 2\n", got)
+        self.assertIn(b"DepthRasterMode = 2\n", got)
+        self.assertIn(b"ReplaceTextures = False\n", got)
+        self.assertNotIn(b"DepthRasterMode = 0", got)
+        self.assertTrue(os.path.exists(marker))
+        # Subsequent user edit stays untouched because .pp-104-defaults exists.
+        edited = got.replace(b"DepthRasterMode = 2", b"DepthRasterMode = 0").replace(b"ReplaceTextures = False", b"ReplaceTextures = True")
+        with open(ini_path, "wb") as fh:
+            fh.write(edited)
+        r = self.go(LAUNCH)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(read_bytes(ini_path), edited)
+        # CRLF file with both keys missing preserves CRLF and migrates once.
+        os.unlink(marker)
+        with open(ini_path, "wb") as fh:
+            fh.write(b"[Graphics]\r\nInternalResolution = 1\r\n[CPU]\r\nCPUCore = 1\r\n")
+        r = self.go(LAUNCH)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(
+            read_bytes(ini_path),
+            b"[Graphics]\r\nInternalResolution = 1\r\nDepthRasterMode = 2\r\nReplaceTextures = False\r\n[CPU]\r\nCPUCore = 1\r\n",
+        )
+        self.assertTrue(os.path.exists(marker))
 
     def test_y_on_the_list_starts_the_game_fresh(self):
         """Y on a game in the list: PP_FRESH_START=1, PPSSPP's auto load skipped for that start (patch 0013)."""

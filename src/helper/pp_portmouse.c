@@ -159,6 +159,40 @@ static int open_gamepad(struct axis_info ax[4])
 	return found;
 }
 
+static int pgrp_alive(pid_t pgrp)
+{
+	DIR *d = opendir("/proc");
+	if (!d) return kill(-pgrp, 0) == 0;
+	int alive = 0;
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		char *end = NULL;
+		long pid = strtol(e->d_name, &end, 10);
+		if (pid <= 0 || !end || *end) continue;
+		char path[64], buf[512];
+		snprintf(path, sizeof path, "/proc/%ld/stat", pid);
+		int fd = open(path, O_RDONLY | O_CLOEXEC);
+		if (fd < 0) continue;
+		ssize_t n = read(fd, buf, sizeof buf - 1);
+		close(fd);
+		if (n <= 0) continue;
+		buf[n] = 0;
+		char *rp = strrchr(buf, ')');
+		if (!rp || rp[1] != ' ' || !rp[2]) continue;
+		char st = rp[2];
+		if (st == 'Z' || st == 'X') continue;
+		char *p = rp + 4;
+		(void)strtol(p, &p, 10); /* ppid */
+		long pg = strtol(p, &p, 10);
+		if (pg == (long)pgrp) {
+			alive = 1;
+			break;
+		}
+	}
+	closedir(d);
+	return alive;
+}
+
 static void apply_event(struct pp_pm_state *s, const struct axis_info ax[4], const struct input_event *ev)
 {
 	if (ev->type == EV_KEY) {
@@ -183,6 +217,8 @@ static void apply_event(struct pp_pm_state *s, const struct axis_info ax[4], con
 		case BTN_TRIGGER_HAPPY3: s->l3 = p; break;
 		case BTN_THUMBR:
 		case BTN_TRIGGER_HAPPY4: s->r3 = p; break;
+		case BTN_MODE:
+		case BTN_TRIGGER_HAPPY5: s->fn = p; break;
 		default: break;
 		}
 	} else if (ev->type == EV_ABS) {
@@ -204,6 +240,7 @@ int main(int argc, char **argv)
 	if (argc < 2) return 2;
 	const char *state_path = argv[1];
 	int ready_fd = argc >= 3 ? atoi(argv[2]) : -1;
+	const char *pgid_path = argc >= 4 ? argv[3] : NULL;
 
 	struct sigaction sa;
 	memset(&sa, 0, sizeof sa);
@@ -238,7 +275,8 @@ int main(int argc, char **argv)
 	int grabbed = 0;
 
 	while (!g_stop) {
-		int timeout = (st.active || st.grab_pending || (st.l3 && st.r3)) ? (int)PP_PM_TICK_MS : 100;
+		int timeout = (st.active || st.grab_pending || (st.l3 && st.r3) || (st.start && (st.select || st.fn)))
+		              ? (int)PP_PM_TICK_MS : 100;
 		int pr = poll(&pfd, 1, timeout);
 		if (pr > 0 && (pfd.revents & POLLIN)) {
 			struct input_event evs[32];
@@ -282,6 +320,32 @@ int main(int argc, char **argv)
 			emit(ufd, EV_REL, REL_X, 0);
 			emit_syn(ufd);
 			if (grabbed) { ioctl(pad_fd, EVIOCGRAB, 0); grabbed = 0; }
+		}
+		if (out.quit_port) {
+			long pg = 0;
+			if (pgid_path && pgid_path[0]) {
+				int gfd = open(pgid_path, O_RDONLY | O_CLOEXEC);
+				if (gfd >= 0) {
+					char buf[32] = "";
+					ssize_t gn = read(gfd, buf, sizeof buf - 1);
+					close(gfd);
+					pg = gn > 0 ? strtol(buf, NULL, 10) : 0;
+				}
+			}
+			if (pg > 1) {
+				pid_t pgrp = (pid_t)pg;
+				write_state(state_path, 0);
+				if (grabbed) { ioctl(pad_fd, EVIOCGRAB, 0); grabbed = 0; }
+				kill(-pgrp, SIGTERM);
+				for (int i = 0; i < 20 && !g_stop; i++) {
+					if (!pgrp_alive(pgrp)) break;
+					usleep(100000);
+				}
+				if (pgrp_alive(pgrp)) kill(-pgrp, SIGKILL);
+				break;
+			}
+			/* port-pgid is not written yet; let the next tick retry while held. */
+			st.quit_fired = 0;
 		}
 	}
 

@@ -91,7 +91,7 @@ struct opts {
 static struct {
 	char games[512], run[512], scraper[600], jobdir[640], account[640], log[640], wifi_lease[600], net_clock[600];
 	char curl[256], cacert[256], api[256], host[128], softname[64];
-	char lr_raw[256], lr_api[256];
+	char lr_raw[256], lr_api[256], lr_idx[256];
 } P;
 
 static const char *env_or(const char *name, const char *fallback)
@@ -125,8 +125,10 @@ static void paths(void)
 	snprintf(P.host, sizeof P.host, "%s", TEST_ENV("PP_SS_HOST", ""));
 	snprintf(P.lr_raw, sizeof P.lr_raw, "%s", TEST_ENV("PP_SCRAPE_LR_URL", "https://raw.githubusercontent.com/libretro-thumbnails"));
 	snprintf(P.lr_api, sizeof P.lr_api, "%s", TEST_ENV("PP_SCRAPE_LR_API", "https://api.github.com/repos/libretro-thumbnails"));
+	snprintf(P.lr_idx, sizeof P.lr_idx, "%s", TEST_ENV("PP_SCRAPE_LR_IDX", "https://thumbnails.libretro.com"));
 	for (size_t n = strlen(P.lr_raw); n > 0 && P.lr_raw[n - 1] == '/'; n--) P.lr_raw[n - 1] = 0;
 	for (size_t n = strlen(P.lr_api); n > 0 && P.lr_api[n - 1] == '/'; n--) P.lr_api[n - 1] = 0;
+	for (size_t n = strlen(P.lr_idx); n > 0 && P.lr_idx[n - 1] == '/'; n--) P.lr_idx[n - 1] = 0;
 	/* softname: PaperPlane and the release's version, so that ScreenScraper can refuse one old version (426) */
 	char rel[2048], ver[48] = "";
 	if (ss_read_small(env_or("PP_PAPERPLANE_RELEASE", "/etc/paperplane-release"), rel, sizeof rel) > 0) {
@@ -1133,9 +1135,9 @@ static char game(struct worker *w, int qi)
 
 /* ---- Libretro Thumbnails (keyless: raw.githubusercontent.com CDN + cached GitHub Trees index) ---- */
 
-#define LR_IDX_MAX (8u << 20)
+#define LR_IDX_MAX (16u << 20)
 #define LR_ROOT_MAX (1u << 20)
-#define LR_CACHE_SLOTS 16
+#define LR_CACHE_SLOTS 64
 
 static const struct {
 	const char *folder;
@@ -1241,6 +1243,23 @@ static void lr_idx_clear(struct lr_idx *ix)
 	memset(ix, 0, sizeof *ix);
 }
 
+/* Like ss_search_name(), but for extension-stripped titles so dots in names (e.g. "Super Mario Bros. 3") stay intact. */
+static void lr_search_name(const char *stem, char *out, size_t cap)
+{
+	size_t n = 0;
+	int depth = 0, space = 0;
+	for (const char *s = stem; *s && n + 1 < cap; s++) {
+		if (*s == '(' || *s == '[') { depth++; continue; }
+		if ((*s == ')' || *s == ']') && depth) { depth--; continue; }
+		if (depth) continue;
+		if (*s == ' ' || *s == '_') { space = n > 0; continue; }
+		if (space && n + 2 < cap) out[n++] = ' ';
+		space = 0;
+		out[n++] = *s;
+	}
+	out[n] = 0;
+}
+
 static void lr_idx_parse_lines(struct lr_idx *ix, const char *buf, size_t len)
 {
 	int cap = 0;
@@ -1265,7 +1284,7 @@ static void lr_idx_parse_lines(struct lr_idx *ix, const char *buf, size_t len)
 			char name[SS_NAME_MAX], sname[SS_NAME_MAX], key[SS_NAME_MAX];
 			memcpy(name, p, k);
 			name[k] = 0;
-			ss_search_name(name, sname, sizeof sname);
+			lr_search_name(name, sname, sizeof sname);
 			ss_name_key(sname, key, sizeof key);
 			if (key[0]) {
 				ix->names[ix->n] = strdup(name);
@@ -1397,53 +1416,243 @@ static char *lr_extract_tree_paths(const char *json, size_t len, size_t *out_len
 	return out;
 }
 
-static int lr_http_get_api(struct worker *w, const char *url, char **body_out, size_t *blen_out, long long max_size)
+static int hex_val(unsigned char c)
+{
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+static size_t put_utf8(char *out, size_t o, size_t cap, unsigned long cp)
+{
+	if (cp == 0 || cp > 0x10FFFFu) return o;
+	if (cp < 0x80u) {
+		if (o + 1 < cap) out[o++] = (char)cp;
+	} else if (cp < 0x800u) {
+		if (o + 2 < cap) {
+			out[o++] = (char)(0xC0u | (cp >> 6));
+			out[o++] = (char)(0x80u | (cp & 0x3Fu));
+		}
+	} else if (cp < 0x10000u) {
+		if (o + 3 < cap) {
+			out[o++] = (char)(0xE0u | (cp >> 12));
+			out[o++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+			out[o++] = (char)(0x80u | (cp & 0x3Fu));
+		}
+	} else {
+		if (o + 4 < cap) {
+			out[o++] = (char)(0xF0u | (cp >> 18));
+			out[o++] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+			out[o++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+			out[o++] = (char)(0x80u | (cp & 0x3Fu));
+		}
+	}
+	return o;
+}
+
+/* Decode HTML entities (&amp;, &apos;, &quot;, &lt;, &gt;, &#NNN;, &#xHHH;) from [src, end). */
+static size_t html_unescape(const char *src, const char *end, char *out, size_t cap)
+{
+	size_t o = 0;
+	for (const char *s = src; s < end && o + 1 < cap; s++) {
+		if (*s == '&') {
+			const char *semi = memchr(s + 1, ';', (size_t)(end - (s + 1)));
+			if (semi && semi - s <= 12) {
+				size_t elen = (size_t)(semi - (s + 1));
+				const char *e = s + 1;
+				if (elen == 3 && !strncasecmp(e, "amp", 3)) { out[o++] = '&'; s = semi; continue; }
+				if (elen == 4 && !strncasecmp(e, "apos", 4)) { out[o++] = '\''; s = semi; continue; }
+				if (elen == 4 && !strncasecmp(e, "quot", 4)) { out[o++] = '"'; s = semi; continue; }
+				if (elen == 2 && !strncasecmp(e, "lt", 2)) { out[o++] = '<'; s = semi; continue; }
+				if (elen == 2 && !strncasecmp(e, "gt", 2)) { out[o++] = '>'; s = semi; continue; }
+				if (elen >= 2 && e[0] == '#') {
+					unsigned long cp = 0;
+					int ok = 1;
+					if ((e[1] == 'x' || e[1] == 'X') && elen >= 3) {
+						for (size_t i = 2; i < elen; i++) {
+							int hv = hex_val((unsigned char)e[i]);
+							if (hv < 0 || cp > 0x10FFFFu) { ok = 0; break; }
+							cp = (cp << 4) | (unsigned long)hv;
+						}
+					} else {
+						for (size_t i = 1; i < elen; i++) {
+							if (e[i] < '0' || e[i] > '9' || cp > 0x10FFFFu) { ok = 0; break; }
+							cp = cp * 10u + (unsigned long)(e[i] - '0');
+						}
+					}
+					if (ok && cp > 0 && cp <= 0x10FFFFu) {
+						o = put_utf8(out, o, cap, cp);
+						s = semi;
+						continue;
+					}
+				}
+			}
+		}
+		out[o++] = *s;
+	}
+	out[o] = 0;
+	return o;
+}
+
+/* Extracts decoded ".png" stems from an nginx/Apache HTML directory listing (thumbnails.libretro.com). */
+static char *lr_extract_html_hrefs(const char *html, size_t len, size_t *out_len)
+{
+	size_t cap = 65536, o = 0;
+	char *out = malloc(cap);
+	if (!out) return NULL;
+	const char *p = html, *end = html + len;
+	while (p < end) {
+		const char *found = NULL;
+		for (const char *scan = p; scan + 5 <= end; scan++) {
+			if ((scan[0] == 'h' || scan[0] == 'H') &&
+			    (scan[1] == 'r' || scan[1] == 'R') &&
+			    (scan[2] == 'e' || scan[2] == 'E') &&
+			    (scan[3] == 'f' || scan[3] == 'F') &&
+			    scan[4] == '=') {
+				found = scan + 5;
+				break;
+			}
+		}
+		if (!found || found >= end) break;
+		char quote = *found;
+		if (quote != '"' && quote != '\'') { p = found; continue; }
+		p = found + 1;
+		const char *close = memchr(p, quote, (size_t)(end - p));
+		if (!close) break;
+		char ent[SS_NAME_MAX * 3];
+		size_t ent_len = html_unescape(p, close, ent, sizeof ent);
+		p = close + 1;
+		if (ent_len == 0 || (size_t)(ent_len + 1) >= sizeof ent) continue;
+		char tmp[SS_NAME_MAX];
+		size_t tn = 0;
+		int bad = 0;
+		for (size_t si = 0; si < ent_len; si++) {
+			unsigned char ch;
+			if (ent[si] == '%' && si + 2 < ent_len) {
+				int hi = hex_val((unsigned char)ent[si + 1]), lo = hex_val((unsigned char)ent[si + 2]);
+				if (hi >= 0 && lo >= 0) {
+					ch = (unsigned char)((hi << 4) | lo);
+					si += 2;
+				} else {
+					ch = (unsigned char)ent[si];
+				}
+			} else {
+				ch = (unsigned char)ent[si];
+			}
+			if (ch < 0x20 || tn + 1 >= sizeof tmp) { bad = 1; break; }
+			tmp[tn++] = (char)ch;
+		}
+		size_t start = 0;
+		if (!bad && tn >= 2 && tmp[0] == '.' && tmp[1] == '/') start = 2;
+		for (size_t i = start; !bad && i < tn; i++)
+			if (tmp[i] == '/') { bad = 1; break; }
+		size_t nlen = tn - start;
+		if (!bad && nlen > 4 && !strncasecmp(tmp + start + nlen - 4, ".png", 4)) {
+			size_t stem_len = nlen - 4;
+			if (o + stem_len + 2 >= cap) {
+				size_t nc = cap * 2;
+				while (nc < o + stem_len + 2) nc *= 2;
+				char *nb = realloc(out, nc);
+				if (!nb) { free(out); return NULL; }
+				out = nb;
+				cap = nc;
+			}
+			memcpy(out + o, tmp + start, stem_len);
+			o += stem_len;
+			out[o++] = '\n';
+		}
+	}
+	out[o] = 0;
+	*out_len = o;
+	return out;
+}
+
+static int lr_http_get_idx(struct worker *w, const char *url, char **body_out, size_t *blen_out,
+                           long long max_size, struct ss_http *h_out)
 {
 	*body_out = NULL;
 	*blen_out = 0;
-	if (!ss_url_ok(url, P.host[0] ? P.host : "api.github.com")) return -1;
-	if (gate(w, 0) != 0) return -1;
-	struct ss_http h;
+	memset(h_out, 0, sizeof *h_out);
+	if (!ss_url_ok(url, P.host[0] ? P.host : "thumbnails.libretro.com")) {
+		h_out->code = 400;
+		return M_FAILED;
+	}
+	if (gate(w, 0) != 0) return M_END;
 	unlink(w->json);
-	int r = ss_http_get(&g.http, url, w->json, 60, max_size, 1, &h);
+	int r = ss_http_get(&g.http, url, w->json, 60, max_size, 1, h_out);
 	if (r) {
 		unlink(w->json);
-		if (stopping()) return -1;
-		return 0;
+		if (stopping()) return M_END;
+		if (!h_out->curl_rc) h_out->curl_rc = 7;
+		return M_FAILED;
 	}
-	if (h.curl_rc == 0 && h.code == 200) {
+	if (h_out->curl_rc == 0 && h_out->code == 200) {
 		accepted();
 		size_t n = 0;
 		char *b = ss_read_file(w->json, (size_t)max_size, &n);
 		unlink(w->json);
-		if (!b) return 0;
+		if (!b) {
+			h_out->curl_rc = 7;
+			return M_FAILED;
+		}
 		*body_out = b;
 		*blen_out = n;
-		return 200;
+		return M_OK;
 	}
 	unlink(w->json);
-	slog("lr_api code=%d curl=%d", h.code, h.curl_rc);
-	if (h.code == 403 || h.code == 429) {
+	slog("lr_idx code=%d curl=%d", h_out->code, h_out->curl_rc);
+	return h_out->code == 404 && h_out->curl_rc == 0 ? M_NONE : M_FAILED;
+}
+
+static int lr_http_get_api(struct worker *w, const char *url, char **body_out, size_t *blen_out,
+                           long long max_size, struct ss_http *h_out)
+{
+	*body_out = NULL;
+	*blen_out = 0;
+	memset(h_out, 0, sizeof *h_out);
+	if (!ss_url_ok(url, P.host[0] ? P.host : "api.github.com")) {
+		h_out->code = 400;
+		return M_FAILED;
+	}
+	if (gate(w, 0) != 0) return M_END;
+	unlink(w->json);
+	int r = ss_http_get(&g.http, url, w->json, 60, max_size, 1, h_out);
+	if (r) {
+		unlink(w->json);
+		if (stopping()) return M_END;
+		if (!h_out->curl_rc) h_out->curl_rc = 7;
+		return M_FAILED;
+	}
+	if (h_out->curl_rc == 0 && h_out->code == 200) {
+		accepted();
+		size_t n = 0;
+		char *b = ss_read_file(w->json, (size_t)max_size, &n);
+		unlink(w->json);
+		if (!b) {
+			h_out->curl_rc = 7;
+			return M_FAILED;
+		}
+		*body_out = b;
+		*blen_out = n;
+		return M_OK;
+	}
+	unlink(w->json);
+	slog("lr_api code=%d curl=%d", h_out->code, h_out->curl_rc);
+	if (h_out->code == 403 || h_out->code == 429) {
 		pthread_mutex_lock(&g_lr_m);
 		g_lr_api_blocked = 1;
 		pthread_mutex_unlock(&g_lr_m);
-		return h.code;
 	}
-	return h.code;
+	return h_out->code == 404 && h_out->curl_rc == 0 ? M_NONE : M_FAILED;
+}
+
+static int lr_is_transient(int c)
+{
+	return c == C_NET || c == C_CLOCK || c == C_BUSY || c == C_DOWN || c == C_THREADS;
 }
 
 /* Loads (or downloads and caches) the Libretro Thumbnails file index for (repo, kind). Caller holds NO lock. */
-static struct lr_idx *lr_index_find_loaded(const char *repo, int kind)
-{
-	for (int i = 0; i < LR_CACHE_SLOTS; i++) {
-		if (g_lr_cache[i].state != 0 && g_lr_cache[i].kind == kind && !strcmp(g_lr_cache[i].repo, repo)) {
-			g_lr_cache[i].used = ++g_lr_tick;
-			return g_lr_cache[i].state == 1 ? &g_lr_cache[i] : NULL;
-		}
-	}
-	return NULL;
-}
-
 static struct lr_idx *lr_index_find_entry(const char *repo, int kind)
 {
 	for (int i = 0; i < LR_CACHE_SLOTS; i++)
@@ -1452,31 +1661,42 @@ static struct lr_idx *lr_index_find_entry(const char *repo, int kind)
 	return NULL;
 }
 
-static struct lr_idx *lr_index_load(struct worker *w, const char *repo, int kind)
+static int lr_index_load(struct worker *w, const char *repo, int kind, struct lr_idx **out)
 {
+	*out = NULL;
 	const char *kshort = lr_kind_short(kind), *kdir = lr_kind_dir(kind);
-	if (!repo || !kshort || !kdir) return NULL;
+	if (!repo || !kshort || !kdir) return M_NONE;
 	pthread_mutex_lock(&g_lr_m);
-	if (lr_index_find_entry(repo, kind)) {
-		struct lr_idx *ix = lr_index_find_loaded(repo, kind);
+	struct lr_idx *hit = lr_index_find_entry(repo, kind);
+	if (hit) {
+		hit->used = ++g_lr_tick;
+		int st = hit->state;
+		if (st == 1) *out = hit;
 		pthread_mutex_unlock(&g_lr_m);
-		return ix;
+		return st == 1 ? M_OK : M_NONE;
 	}
 	pthread_mutex_unlock(&g_lr_m);
 
-	/* Serialize cache misses so parallel workers share one GitHub Trees API lookup. */
+	/* Serialize cache misses so parallel workers share one lookup; never evict loaded slots while readers run. */
 	pthread_mutex_lock(&g_lr_fetch_m);
 	pthread_mutex_lock(&g_lr_m);
-	if (lr_index_find_entry(repo, kind)) {
-		struct lr_idx *ix = lr_index_find_loaded(repo, kind);
+	hit = lr_index_find_entry(repo, kind);
+	if (hit) {
+		hit->used = ++g_lr_tick;
+		int st = hit->state;
+		if (st == 1) *out = hit;
 		pthread_mutex_unlock(&g_lr_m);
 		pthread_mutex_unlock(&g_lr_fetch_m);
-		return ix;
+		return st == 1 ? M_OK : M_NONE;
 	}
-	int slot = 0;
+	int slot = -1;
 	for (int i = 0; i < LR_CACHE_SLOTS; i++) {
 		if (g_lr_cache[i].state == 0) { slot = i; break; }
-		if (g_lr_cache[i].used < g_lr_cache[slot].used) slot = i;
+	}
+	if (slot < 0) {
+		pthread_mutex_unlock(&g_lr_m);
+		pthread_mutex_unlock(&g_lr_fetch_m);
+		return M_FAILED;
 	}
 	struct lr_idx *ix = &g_lr_cache[slot];
 	lr_idx_clear(ix);
@@ -1489,48 +1709,168 @@ static struct lr_idx *lr_index_load(struct worker *w, const char *repo, int kind
 	size_t blen = 0;
 	char *buf = ss_read_file(idx_path, LR_IDX_MAX, &blen);
 	if (!buf) {
-		if (g_lr_api_blocked) {
-			ix->state = -1;
-			pthread_mutex_unlock(&g_lr_m);
-			pthread_mutex_unlock(&g_lr_fetch_m);
-			return NULL;
-		}
+		int api_blocked = g_lr_api_blocked;
 		pthread_mutex_unlock(&g_lr_m);
-		/* 2-step non-recursive GitHub Trees API lookup to avoid truncation and keep wire size tiny */
-		char url[512], sha[64] = "";
-		snprintf(url, sizeof url, "%s/%s/git/trees/master", P.lr_api, repo);
-		char *root = NULL;
-		size_t rlen = 0;
-		int code = lr_http_get_api(w, url, &root, &rlen, LR_ROOT_MAX);
-		if (code == 200 && root) {
-			struct ssj j;
-			if (!ssj_parse(&j, root, rlen, w->tok, TOKENS)) {
-				int tree = ssj_get(&j, 0, "tree");
-				if (tree >= 0 && j.tok[tree].type == SSJ_ARRAY) {
-					for (int i = 0; i < j.tok[tree].count; i++) {
-						int it = ssj_item(&j, tree, i);
-						int pt = ssj_get(&j, it, "path");
-						if (pt >= 0 && ssj_eq(&j, pt, kdir)) {
-							int st = ssj_get(&j, it, "sha");
-							if (st >= 0) ssj_str(&j, st, sha, sizeof sha);
-							break;
-						}
+		char *built = NULL;
+		size_t built_len = 0;
+		int definitive_none = 0;
+		int hard_fail = 0;
+		for (int attempt = 0; attempt < 3; attempt++) {
+			int transient = 0, trans_cls = C_NET;
+			struct ss_http trans_h = { 0 };
+			int html_none = 0;
+			/* Primary: thumbnails.libretro.com static HTML directory listing (1 request, no GitHub API rate limit). */
+			if (P.lr_idx[0]) {
+				char sys_sp[128], sys_enc[384], iurl[768];
+				size_t si = 0;
+				for (; repo[si] && si + 1 < sizeof sys_sp; si++) sys_sp[si] = repo[si] == '_' ? ' ' : repo[si];
+				sys_sp[si] = 0;
+				ss_urlenc(sys_sp, sys_enc, sizeof sys_enc);
+				snprintf(iurl, sizeof iurl, "%s/%s/%s/", P.lr_idx, sys_enc, kdir);
+				char *html = NULL;
+				size_t hlen = 0;
+				struct ss_http h_idx;
+				int m = lr_http_get_idx(w, iurl, &html, &hlen, LR_IDX_MAX, &h_idx);
+				if (m == M_END) {
+					free(html);
+					pthread_mutex_lock(&g_lr_m);
+					lr_idx_clear(ix);
+					pthread_mutex_unlock(&g_lr_m);
+					pthread_mutex_unlock(&g_lr_fetch_m);
+					return M_END;
+				}
+				if (m == M_OK && html) {
+					built = lr_extract_html_hrefs(html, hlen, &built_len);
+					free(html);
+					if (built && built_len > 0) break;
+					free(built);
+					built = NULL;
+					built_len = 0;
+					html_none = 1;
+				} else {
+					free(html);
+					int c = classify(&h_idx, NULL, 0);
+					if (c == C_NOTFOUND || c == C_TOOBIG) {
+						accepted();
+						html_none = 1;
+					} else if (lr_is_transient(c)) {
+						transient = 1;
+						trans_cls = c;
+						trans_h = h_idx;
+					} else {
+						hard_fail = 1;
 					}
 				}
 			}
-		}
-		free(root);
-		char *built = NULL;
-		size_t built_len = 0;
-		if (sha[0]) {
-			snprintf(url, sizeof url, "%s/%s/git/trees/%s", P.lr_api, repo, sha);
-			char *sub = NULL;
-			size_t slen = 0;
-			int code2 = lr_http_get_api(w, url, &sub, &slen, LR_IDX_MAX);
-			if (code2 == 200 && sub) {
-				built = lr_extract_tree_paths(sub, slen, &built_len);
+			/* Fallback: 2-step non-recursive GitHub Trees API lookup. */
+			if ((!built || built_len == 0) && !api_blocked && !stopping()) {
+				free(built);
+				built = NULL;
+				built_len = 0;
+				char url[512], sha[64] = "";
+				snprintf(url, sizeof url, "%s/%s/git/trees/master", P.lr_api, repo);
+				char *root = NULL;
+				size_t rlen = 0;
+				struct ss_http h_api;
+				int m = lr_http_get_api(w, url, &root, &rlen, LR_ROOT_MAX, &h_api);
+				if (m == M_END) {
+					free(root);
+					pthread_mutex_lock(&g_lr_m);
+					lr_idx_clear(ix);
+					pthread_mutex_unlock(&g_lr_m);
+					pthread_mutex_unlock(&g_lr_fetch_m);
+					return M_END;
+				}
+				if (m == M_OK && root) {
+					struct ssj j;
+					if (!ssj_parse(&j, root, rlen, w->tok, TOKENS)) {
+						int tree = ssj_get(&j, 0, "tree");
+						if (tree >= 0 && j.tok[tree].type == SSJ_ARRAY) {
+							for (int i = 0; i < j.tok[tree].count; i++) {
+								int it = ssj_item(&j, tree, i);
+								int pt = ssj_get(&j, it, "path");
+								if (pt >= 0 && ssj_eq(&j, pt, kdir)) {
+									int st = ssj_get(&j, it, "sha");
+									if (st >= 0) ssj_str(&j, st, sha, sizeof sha);
+									break;
+								}
+							}
+						}
+					}
+				} else if (m == M_NONE) {
+					html_none = 1;
+				} else {
+					int c = classify(&h_api, NULL, 0);
+					if (h_api.code == 403 || h_api.code == 429) {
+						api_blocked = 1;
+					} else if (lr_is_transient(c) && !transient) {
+						transient = 1;
+						trans_cls = c;
+						trans_h = h_api;
+					} else {
+						hard_fail = 1;
+					}
+				}
+				free(root);
+				if (sha[0]) {
+					snprintf(url, sizeof url, "%s/%s/git/trees/%s", P.lr_api, repo, sha);
+					char *sub = NULL;
+					size_t slen = 0;
+					struct ss_http h_sub;
+					int m2 = lr_http_get_api(w, url, &sub, &slen, LR_IDX_MAX, &h_sub);
+					if (m2 == M_END) {
+						free(sub);
+						pthread_mutex_lock(&g_lr_m);
+						lr_idx_clear(ix);
+						pthread_mutex_unlock(&g_lr_m);
+						pthread_mutex_unlock(&g_lr_fetch_m);
+						return M_END;
+					}
+					if (m2 == M_OK && sub) {
+						built = lr_extract_tree_paths(sub, slen, &built_len);
+						if (built && built_len > 0) {
+							free(sub);
+							break;
+						}
+						free(built);
+						built = NULL;
+						built_len = 0;
+						html_none = 1;
+					} else if (m2 == M_NONE) {
+						html_none = 1;
+					} else {
+						int c2 = classify(&h_sub, NULL, 0);
+						if (h_sub.code == 403 || h_sub.code == 429) {
+							api_blocked = 1;
+						} else if (lr_is_transient(c2) && !transient) {
+							transient = 1;
+							trans_cls = c2;
+							trans_h = h_sub;
+						} else {
+							hard_fail = 1;
+						}
+					}
+					free(sub);
+				}
 			}
-			free(sub);
+			if (built && built_len > 0) break;
+			if (transient) {
+				if (attempt + 1 < 3) {
+					if (!refused(trans_cls, &trans_h)) { hard_fail = 1; break; }
+					if (stopping()) {
+						pthread_mutex_lock(&g_lr_m);
+						lr_idx_clear(ix);
+						pthread_mutex_unlock(&g_lr_m);
+						pthread_mutex_unlock(&g_lr_fetch_m);
+						return M_END;
+					}
+					continue;
+				}
+				hard_fail = 1;
+				break;
+			}
+			if (html_none && !hard_fail) definitive_none = 1;
+			break;
 		}
 		if (built && built_len > 0) {
 			char cdir[800];
@@ -1542,18 +1882,25 @@ static struct lr_idx *lr_index_load(struct worker *w, const char *repo, int kind
 		pthread_mutex_lock(&g_lr_m);
 		buf = built;
 		blen = built_len;
-	}
-	if (!buf || blen == 0) {
-		free(buf);
-		ix->state = -1;
-		pthread_mutex_unlock(&g_lr_m);
-		pthread_mutex_unlock(&g_lr_fetch_m);
-		return NULL;
+		if (!buf || blen == 0) {
+			free(buf);
+			if (definitive_none && !hard_fail) {
+				ix->state = -1;
+				pthread_mutex_unlock(&g_lr_m);
+				pthread_mutex_unlock(&g_lr_fetch_m);
+				return M_NONE;
+			}
+			lr_idx_clear(ix);
+			pthread_mutex_unlock(&g_lr_m);
+			pthread_mutex_unlock(&g_lr_fetch_m);
+			return M_FAILED;
+		}
 	}
 	lr_idx_parse_lines(ix, buf, blen);
 	free(buf);
 	ix->state = ix->n > 0 ? 1 : -1;
-	struct lr_idx *ret = ix->state == 1 ? ix : NULL;
+	int ret = ix->state == 1 ? M_OK : M_NONE;
+	if (ret == M_OK) *out = ix;
 	pthread_mutex_unlock(&g_lr_m);
 	pthread_mutex_unlock(&g_lr_fetch_m);
 	return ret;
@@ -1573,21 +1920,83 @@ static int lr_region_rank(const char *name, const char *const *regions, int nreg
 	return best;
 }
 
+static int lr_tokenize(const char *s, char tok[][32], int max)
+{
+	int n = 0;
+	while (*s && n < max) {
+		unsigned char c = (unsigned char)*s;
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) { s++; continue; }
+		size_t len = 0;
+		while (*s) {
+			c = (unsigned char)*s;
+			if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) break;
+			if (len + 1 < 32) tok[n][len++] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c);
+			s++;
+		}
+		tok[n][len] = 0;
+		if (len && strcmp(tok[n], "the")) {
+			int dup = 0;
+			for (int k = 0; k < n; k++)
+				if (!strcmp(tok[k], tok[n])) { dup = 1; break; }
+			if (!dup) n++;
+		}
+	}
+	return n;
+}
+
+static int lr_is_num(const char *s)
+{
+	if (!*s) return 0;
+	for (; *s; s++) if (*s < '0' || *s > '9') return 0;
+	return 1;
+}
+
+/* Conservative word-subset match for titles whose regional subtitle differs (e.g. "FIFA Soccer '14" -> "FIFA 14"). */
+static int lr_token_match(char qtok[][32], int nq, const char *cand_name)
+{
+	if (nq < 2) return 0;
+	char cs[SS_NAME_MAX], ctok[16][32];
+	lr_search_name(cand_name, cs, sizeof cs);
+	int nc = lr_tokenize(cs, ctok, 16);
+	if (nc < 2) return 0;
+	int hit_q = 0, hit_c = 0;
+	for (int i = 0; i < nq; i++) {
+		int found = 0;
+		for (int j = 0; j < nc; j++) if (!strcmp(qtok[i], ctok[j])) { found = 1; break; }
+		if (lr_is_num(qtok[i]) && !found) return 0;
+		if (found) hit_q++;
+	}
+	for (int j = 0; j < nc; j++) {
+		int found = 0;
+		for (int i = 0; i < nq; i++) if (!strcmp(ctok[j], qtok[i])) { found = 1; break; }
+		if (lr_is_num(ctok[j]) && !found) return 0;
+		if (found) hit_c++;
+	}
+	if (hit_q < 2) return 0;
+	/* Every token of the shorter side must appear in the longer side, and >=60% of the longer side must overlap. */
+	int smaller = nq < nc ? nq : nc, larger = nq > nc ? nq : nc;
+	return (hit_q == smaller || hit_c == smaller) && hit_q * 5 >= larger * 3;
+}
+
 static int lr_index_find(struct lr_idx *ix, const char *query, const char *region_pref, const char *rom_name,
                          char *out, size_t cap)
 {
 	if (!ix || !query || !query[0]) return 0;
 	char sname[SS_NAME_MAX], qkey[SS_NAME_MAX];
-	ss_search_name(query, sname, sizeof sname);
+	lr_search_name(query, sname, sizeof sname);
 	ss_name_key(sname, qkey, sizeof qkey);
 	size_t qlen = strlen(qkey);
 	if (qlen < 2) return 0;
+	char qtok[16][32];
+	int nq = lr_tokenize(sname, qtok, 16);
 
 	const char *regions[SS_REGIONS_MAX];
 	int nreg = ss_region_order(region_pref, rom_name, regions);
 	int best_exact = -1, best_exact_rank = 999;
 	int best_pref = -1, best_pref_rank = 999;
 	size_t best_pref_len = (size_t)-1;
+	int best_tok = -1, best_tok_rank = 999;
+	size_t best_tok_len = (size_t)-1;
 
 	pthread_mutex_lock(&g_lr_m);
 	if (ix->state == 1) {
@@ -1607,9 +2016,17 @@ static int lr_index_find(struct lr_idx *ix, const char *query, const char *regio
 					best_pref_rank = rk;
 					best_pref = i;
 				}
+			} else if (best_exact < 0 && best_pref < 0 && nq >= 2 && lr_token_match(qtok, nq, ix->names[i])) {
+				size_t kl = strlen(k);
+				int rk = lr_region_rank(ix->names[i], regions, nreg);
+				if (kl < best_tok_len || (kl == best_tok_len && rk < best_tok_rank)) {
+					best_tok_len = kl;
+					best_tok_rank = rk;
+					best_tok = i;
+				}
 			}
 		}
-		int pick = best_exact >= 0 ? best_exact : best_pref;
+		int pick = best_exact >= 0 ? best_exact : best_pref >= 0 ? best_pref : best_tok;
 		if (pick >= 0) {
 			snprintf(out, cap, "%s", ix->names[pick]);
 			pthread_mutex_unlock(&g_lr_m);
@@ -1709,8 +2126,9 @@ static int lr_try_repo(struct worker *w, struct sysdata *sd, const char *dir, co
 		m = lr_fetch_png(w, sd, dir, stem, kind, repo, gl_name);
 		if (m != M_NONE) return m;
 	}
-	struct lr_idx *ix = lr_index_load(w, repo, kind);
-	if (!ix) return M_NONE;
+	struct lr_idx *ix = NULL;
+	m = lr_index_load(w, repo, kind, &ix);
+	if (m != M_OK) return m;
 	char match[SS_NAME_MAX] = "";
 	int found = 0;
 	if (gl_name[0]) found = lr_index_find(ix, gl_name, region_pref, rom_name, match, sizeof match);

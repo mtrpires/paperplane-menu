@@ -411,11 +411,13 @@ static struct script *script_named(struct finder *f, const char *name)
 	return NULL;
 }
 
-/* folder/name into f->buf: its length, or -1 when it is missing, too big or unreadable. */
+/* folder/name (or name directly when folder is "") into f->buf: its length, or -1 when missing, too big or unreadable. */
 static long read_small(struct finder *f, const char *folder, const char *name)
 {
 	char path[4096];
-	if (snprintf(path, sizeof path, "%s/%s/%s", f->dir, folder, name) >= (int)sizeof path) return -1;
+	int npath = folder && folder[0] ? snprintf(path, sizeof path, "%s/%s/%s", f->dir, folder, name)
+	                                : snprintf(path, sizeof path, "%s/%s", f->dir, name);
+	if (npath >= (int)sizeof path) return -1;
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) return -1;
 	struct stat st;
@@ -515,9 +517,11 @@ static int from_game(void *ctx, const char *path, const char *image)
 	c.n = 0;
 	c.hit = 0;
 	try_one(f, &c, "", image);
-	try_one(f, &c, f->folder, "cover.png");
-	try_one(f, &c, f->folder, "screenshot.png");
-	try_one(f, &c, f->folder, "screenshot.jpg");
+	if (f->folder && f->folder[0]) {
+		try_one(f, &c, f->folder, "cover.png");
+		try_one(f, &c, f->folder, "screenshot.png");
+		try_one(f, &c, f->folder, "screenshot.jpg");
+	}
 	if (c.hit) give(f, s, c.out);
 	return f->left == 0;
 }
@@ -604,6 +608,12 @@ int pp_port_art_find(const char *dir, const struct pp_listing *l, const uint32_t
 			long n = read_small(&f, f.folder, "gameinfo.xml");
 			if (n >= 0) pp_port_gameinfo_scan(f.buf, (size_t)n, from_game, &f);
 		}
+	}
+	/* Top-level gamelist.xml (used by ES-style port installers placing art in images/). */
+	if (f.left && !f.failed) {
+		f.folder = "";
+		long n = read_small(&f, "", "gamelist.xml");
+		if (n >= 0) pp_port_gameinfo_scan(f.buf, (size_t)n, from_game, &f);
 	}
 	rc = f.failed ? -1 : f.found_n;
 out:

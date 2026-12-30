@@ -23,7 +23,7 @@
 #include <stdint.h>
 #include "listing.h"
 
-#define PP_PORT_FILE_MAX (256u * 1024u)
+#define PP_PORT_FILE_MAX (512u * 1024u)
 #define PP_PORT_NAME_MAX 256  /* a name or path from port.json or gameinfo.xml, with its NUL */
 #define PP_PORT_ITEMS_MAX 16
 #define PP_PORT_COVERS_MAX 8

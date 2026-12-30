@@ -77,12 +77,14 @@ InternalResolution = 1
 FrameSkip = 1
 AutoFrameSkip = True
 SkipBufferEffects = False
+DepthRasterMode = 2
 BloomHack = 3
 SkipGPUReadbackMode = 1
 TexScalingLevel = 1
 TexDeposterize = False
 AnisotropyLevel = 0
 TextureFiltering = 1
+ReplaceTextures = False
 RenderDuplicateFrames = False
 [Control]
 AllowMappingCombos = True
@@ -92,6 +94,7 @@ EOF
   # Challenge indicators off (-1, None), as in retroarch.cfg; then the menu's RetroAchievements lines for a first
   # ppsspp.ini (src/features/cheevos.h) without their [Achievements] line, already above.
   [ -f "$RUN/ppsspp-achievements" ] && sed 1d "$RUN/ppsspp-achievements" >> "$SYS/ppsspp.ini"
+  : > "$SYS/.pp-104-defaults"
   log "wrote ppsspp.ini"
 else
   if [ "${PP_VULKAN:-0}" = 1 ]; then
@@ -102,6 +105,47 @@ else
     fi
   elif grep -q "^GraphicsBackend = 3 (VULKAN)" "$SYS/ppsspp.ini"; then
     sed -i "s/^GraphicsBackend =.*/GraphicsBackend = 0 (OPENGL)/" "$SYS/ppsspp.ini"
+  fi
+  if [ ! -f "$SYS/.pp-104-defaults" ] && grep -q '^\[Graphics\][[:space:]]*$' "$SYS/ppsspp.ini"; then
+    ini_tmp="$SYS/ppsspp.ini.tmp.$$"
+    if awk '
+      function flush_gfx() {
+        if (!seen_dr) print "DepthRasterMode = 2" gfx_cr
+        if (!seen_rt) print "ReplaceTextures = False" gfx_cr
+      }
+      {
+        line = $0
+        cr = ""
+        if (length(line) > 0 && substr(line, length(line), 1) == "\r") {
+          cr = "\r"
+          line = substr(line, 1, length(line) - 1)
+        }
+        if (line ~ /^\[.*\]$/) {
+          if (in_gfx) { flush_gfx(); in_gfx = 0 }
+          if (line ~ /^\[Graphics\][[:space:]]*$/) {
+            in_gfx = 1; seen_dr = 0; seen_rt = 0; gfx_cr = cr
+          }
+          print $0
+        } else if (in_gfx && line ~ /^DepthRasterMode[[:space:]]*=/) {
+          print "DepthRasterMode = 2" cr
+          seen_dr = 1
+        } else if (in_gfx && line ~ /^ReplaceTextures[[:space:]]*=/) {
+          print "ReplaceTextures = False" cr
+          seen_rt = 1
+        } else {
+          print $0
+        }
+      }
+      END {
+        if (in_gfx) flush_gfx()
+      }
+    ' "$SYS/ppsspp.ini" > "$ini_tmp"; then
+      mv -f "$ini_tmp" "$SYS/ppsspp.ini"
+      : > "$SYS/.pp-104-defaults"
+      log "migrated ppsspp.ini v0.1.104 defaults"
+    else
+      rm -f "$ini_tmp"
+    fi
   fi
 fi
 rm -f "$BEAT" "$WD"

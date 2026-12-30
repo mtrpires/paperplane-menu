@@ -766,6 +766,7 @@ class LibretroServer:
         import ssl
         import threading
         self.routes = {}
+        self.seq = {}
         self.requests = []
         self.lock = threading.Lock()
         parent = self
@@ -776,7 +777,11 @@ class LibretroServer:
                 path = unquote(self.path.split("?", 1)[0])
                 with parent.lock:
                     parent.requests.append(path)
-                    resp = parent.routes.get(path)
+                    sq = parent.seq.get(path)
+                    if sq:
+                        resp = sq.pop(0) if len(sq) > 1 else sq[0]
+                    else:
+                        resp = parent.routes.get(path)
                 if resp is None:
                     self.send_response(404)
                     self.send_header("Content-Length", "0")
@@ -806,12 +811,26 @@ class LibretroServer:
     def clear(self):
         with self.lock:
             self.routes.clear()
+            self.seq.clear()
             self.requests.clear()
+
+    def set_seq(self, path, items):
+        with self.lock:
+            self.seq[path] = [(code, ctype, body.encode() if isinstance(body, str) else body) for code, ctype, body in items]
 
     def set_json(self, path, obj):
         body = json.dumps(obj).encode()
         with self.lock:
             self.routes[path] = (200, "application/json", body)
+
+    def set_html(self, path, html):
+        body = html.encode()
+        with self.lock:
+            self.routes[path] = (200, "text/html", body)
+
+    def set_code(self, path, code):
+        with self.lock:
+            self.routes[path] = (code, "text/plain", b"")
 
     def set_png(self, path, data):
         with self.lock:
@@ -860,6 +879,7 @@ class TestLibretro(Base):
         e["PP_SS_HOST"] = self.lr.host
         e["PP_SCRAPE_LR_URL"] = f"https://{self.lr.host}/raw"
         e["PP_SCRAPE_LR_API"] = f"https://{self.lr.host}/api"
+        e["PP_SCRAPE_LR_IDX"] = f"https://{self.lr.host}/idx"
         e["PP_SCRAPE_TEST_PACE_MS"] = "1"
         return e
 
@@ -955,6 +975,92 @@ class TestLibretro(Base):
         r = self.run_lr()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([p for p in self.lr.reqs() if p.startswith("/api/")], [])
+
+    def test_html_index_primary_dot_titles_and_both_images(self):
+        """Primary thumbnails.libretro.com HTML index avoids GitHub API 403, preserves dots, and scrapes boxart+screenshot."""
+        self.rom("PSP", "Killzone - Liberation (USA).cso", b"1" * 32)
+        self.rom("PSP", "FIFA Soccer '14 (USA).cso", b"2" * 32)
+        self.rom("PSP", "Super Mario Bros. 3 (USA).cso", b"3" * 32)
+        self.settings(boxart="on", screenshot="on", overwrite="off", region="us", systems="PSP")
+        # GitHub API returns 403 (rate-limited), but HTML index succeeds
+        self.lr.set_code("/api/Sony_-_PlayStation_Portable/git/trees/master", 403)
+        html = (
+            '<html><body><pre><a href="../">../</a>\n'
+            '<a href="Killzone%20-%20Liberation%20%28USA%29%20%28En%2CFr%29.png">Killzone</a>\n'
+            '<a href="FIFA%2014%20%28Germany%29.png">FIFA 14</a>\n'
+            '<a href="Super%20Mario%20Bros.%203%20%28USA%29.png">SMB3</a>\n'
+            '</pre></body></html>'
+        )
+        self.lr.set_html("/idx/Sony - PlayStation Portable/Named_Boxarts/", html)
+        self.lr.set_html("/idx/Sony - PlayStation Portable/Named_Snaps/", html)
+        for kind, data in (("Named_Boxarts", PNG_A), ("Named_Snaps", PNG_B)):
+            self.lr.set_png(f"/raw/Sony_-_PlayStation_Portable/master/{kind}/Killzone - Liberation (USA) (En,Fr).png", data)
+            self.lr.set_png(f"/raw/Sony_-_PlayStation_Portable/master/{kind}/FIFA 14 (Germany).png", data)
+            self.lr.set_png(f"/raw/Sony_-_PlayStation_Portable/master/{kind}/Super Mario Bros. 3 (USA).png", data)
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = self.state()
+        self.assertEqual((st["state"], st["found"], st["notfound"], st["failed"]), ("done", "3", "0", "0"))
+        for stem in ("Killzone - Liberation (USA)", "FIFA Soccer '14 (USA)", "Super Mario Bros. 3 (USA)"):
+            self.assertEqual(pathlib_read(os.path.join(self.games, "Roms", "PSP", "boxart", stem + ".png")), PNG_A)
+            self.assertEqual(pathlib_read(os.path.join(self.games, "Roms", "PSP", "screenshots", stem + ".png")), PNG_B)
+        self.assertFalse(any(p.startswith("/api/") for p in self.lr.reqs()))
+
+    def test_html_entities_single_quotes_dot_slash_and_token_dedup(self):
+        """HTML href decoding handles entities, single quotes, and ./ prefix; duplicate query tokens do not double-count."""
+        self.rom("PSP", "Dr. Mario (USA).cso", b"1" * 32)
+        self.rom("PSP", "Chip & Dale's Rescue (USA).cso", b"2" * 32)
+        self.rom("PSP", "Alpha Alpha (USA).cso", b"3" * 32)
+        self.settings(boxart="on", screenshot="off", overwrite="off", region="us", systems="PSP")
+        html = (
+            "<html><body><pre>"
+            "<a href='./Dr.%20Mario%20%28USA%29%20%28En%29.png'>Dr</a>\n"
+            "<a href=\"Chip%20&amp;%20Dale&#39;s%20Rescue%20%28USA%29%20%28En%29.png\">CD</a>\n"
+            "<a href=\"Alpha%20Beta%20%28USA%29.png\">AB</a>\n"
+            "</pre></body></html>"
+        )
+        self.lr.set_html("/idx/Sony - PlayStation Portable/Named_Boxarts/", html)
+        self.lr.set_code("/api/Sony_-_PlayStation_Portable/git/trees/master", 403)
+        self.lr.set_png("/raw/Sony_-_PlayStation_Portable/master/Named_Boxarts/Dr. Mario (USA) (En).png", PNG_A)
+        self.lr.set_png("/raw/Sony_-_PlayStation_Portable/master/Named_Boxarts/Chip _ Dale's Rescue (USA) (En).png", PNG_B)
+        self.lr.set_png("/raw/Sony_-_PlayStation_Portable/master/Named_Boxarts/Alpha Beta (USA).png", PNG_A)
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = self.state()
+        self.assertEqual((st["state"], st["found"], st["notfound"], st["failed"]), ("done", "2", "1", "0"))
+        self.assertEqual(pathlib_read(os.path.join(self.games, "Roms", "PSP", "boxart", "Dr. Mario (USA).png")), PNG_A)
+        self.assertEqual(pathlib_read(os.path.join(self.games, "Roms", "PSP", "boxart", "Chip & Dale's Rescue (USA).png")), PNG_B)
+        self.assertFalse(os.path.exists(os.path.join(self.games, "Roms", "PSP", "boxart", "Alpha Alpha (USA).png")))
+
+    def test_transient_idx_503_retries_and_recovers(self):
+        """Transient 503 on HTML index retries via refused() backoff and recovers cleanly on 200."""
+        self.rom("PSP", "Wave Hero (USA).cso", b"4" * 32)
+        self.settings(boxart="on", screenshot="off", overwrite="off", region="us", systems="PSP")
+        html = '<a href="Wave%20Hero%20%28USA%29%20%28En%29.png">WH</a>\n'
+        self.lr.set_seq("/idx/Sony - PlayStation Portable/Named_Boxarts/", [
+            (503, "text/plain", b""),
+            (200, "text/html", html),
+        ])
+        self.lr.set_code("/api/Sony_-_PlayStation_Portable/git/trees/master", 503)
+        self.lr.set_png("/raw/Sony_-_PlayStation_Portable/master/Named_Boxarts/Wave Hero (USA) (En).png", PNG_A)
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = self.state()
+        self.assertEqual((st["state"], st["found"], st["notfound"], st["failed"]), ("done", "1", "0", "0"))
+        self.assertEqual(pathlib_read(os.path.join(self.games, "Roms", "PSP", "boxart", "Wave Hero (USA).png")), PNG_A)
+
+    def test_exhausted_idx_503_marks_failed_not_notfound(self):
+        """Exhausted 503 on HTML index with API 403 records failed ('E') rather than false notfound ('N')."""
+        self.rom("PSP", "Storm Runner (USA).cso", b"5" * 32)
+        self.settings(boxart="on", screenshot="off", overwrite="off", region="us", systems="PSP")
+        self.lr.set_code("/idx/Sony - PlayStation Portable/Named_Boxarts/", 503)
+        self.lr.set_code("/api/Sony_-_PlayStation_Portable/git/trees/master", 403)
+        r = self.run_lr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = self.state()
+        self.assertEqual((st["state"], st["found"], st["notfound"], st["failed"]), ("done", "0", "0", "1"))
+        nf = os.path.join(self.games, "PaperPlane", "scraper", "not-found.txt")
+        self.assertFalse(os.path.exists(nf) and "Storm Runner" in pathlib_read(nf).decode(errors="replace"))
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

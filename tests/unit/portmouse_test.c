@@ -99,10 +99,12 @@ void test_portmouse(void)
 	pp_pm_step(&s, 2948, &o);
 	CHECK(o.middle_changed && o.middle == 1);
 
-	/* Start+Select exits Mouse Mode and releases all held buttons */
+	/* Start+Select tap keeps Mouse Mode active; holding >= 800ms fires quit_port and releases all held buttons */
 	s.start = s.select = 1;
 	pp_pm_step(&s, 2964, &o);
-	CHECK(!s.active && o.toggled_off);
+	CHECK(s.active && !o.toggled_off && !o.quit_port);
+	pp_pm_step(&s, 3764, &o);
+	CHECK(o.quit_port && !s.active && o.toggled_off);
 	CHECK(o.left_changed && o.left == 0);
 	CHECK(o.right_changed && o.right == 0);
 	CHECK(o.middle_changed && o.middle == 0);
@@ -120,4 +122,51 @@ void test_portmouse(void)
 	CHECK(s.grab_pending && !o.grab_now);
 	pp_pm_step(&s, 3100, &o);
 	CHECK(!s.grab_pending && o.grab_now);
+
+	/* Holding Start+Select >= 800ms fires global quit_port (short tap does not, and keeps Mouse Mode active) */
+	pp_pm_init(&s);
+	s.active = 1;
+	s.btn_a = 1;
+	s.out_left = 1;
+	s.start = s.select = 1;
+	pp_pm_step(&s, 1000, &o);
+	CHECK(!o.quit_port && s.active && !o.toggled_off && !o.left_changed);
+	pp_pm_step(&s, 1500, &o);
+	CHECK(!o.quit_port && s.active && !o.toggled_off && !o.left_changed);
+	s.start = s.select = 0;
+	pp_pm_step(&s, 1600, &o);
+	CHECK(!o.quit_port && s.active && !o.toggled_off);
+	s.start = s.select = 1;
+	pp_pm_step(&s, 2000, &o);
+	CHECK(!o.quit_port && s.active && !o.toggled_off);
+	pp_pm_step(&s, 2800, &o);
+	CHECK(o.quit_port && !s.active && o.toggled_off && o.left_changed && o.left == 0);
+
+	/* Releasing after quit_port resets quit_fired so another hold fires again */
+	s.start = s.select = 0;
+	pp_pm_step(&s, 2900, &o);
+	CHECK(!s.quit_fired && !o.quit_port);
+	s.start = s.select = 1;
+	pp_pm_step(&s, 3000, &o);
+	CHECK(!o.quit_port);
+	pp_pm_step(&s, 3800, &o);
+	CHECK(o.quit_port && s.quit_fired);
+
+	/* Holding FN+Start >= 800ms fires quit_port and exits Mouse Mode if active */
+	pp_pm_init(&s);
+	s.active = 1;
+	s.out_left = 1;
+	s.fn = s.start = 1;
+	pp_pm_step(&s, 1000, &o);
+	CHECK(!o.quit_port && s.active && !o.left_changed);
+	pp_pm_step(&s, 1800, &o);
+	CHECK(o.quit_port && !s.active && o.toggled_off && o.left_changed && o.left == 0);
+
+	/* Holding FN+Start >= 800ms also fires quit_port when Mouse Mode is inactive */
+	pp_pm_init(&s);
+	s.fn = s.start = 1;
+	pp_pm_step(&s, 1000, &o);
+	CHECK(!o.quit_port);
+	pp_pm_step(&s, 1800, &o);
+	CHECK(o.quit_port && !s.active && !o.toggled_off);
 }

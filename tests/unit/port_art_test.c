@@ -159,7 +159,7 @@ void test_port_art(void)
 	static const char *const scripts[] = {
 		"Celeste.sh", "Half-Life.sh", "Gta.sh", "Neverball.sh", "Neverputt.sh", "Plain.sh", "Named Shot.sh",
 		"PortMaster.sh", "Blue Shift.sh", "Broken.sh", "Mine.sh", "Lonely.sh", "Escape.sh", "Big.sh", "Odd Case.sh",
-		"Dir Cover.sh", "Escape2.sh",
+		"Dir Cover.sh", "Escape2.sh", "XmlTop.sh", "XmlTopJpg.sh", "XmlSub.sh", "XmlEsc.sh",
 	};
 	for (size_t i = 0; i < sizeof scripts / sizeof scripts[0]; i++) {
 		char rel[128];
@@ -239,6 +239,18 @@ void test_port_art(void)
 	port_json("dircover", "\"Dir Cover.sh\"", "\"screenshot\": \"screenshot.jpg\"");
 	puts_("Roms/PORTS/dircover/cover.png/x", "x");
 	puts_("Roms/PORTS/dircover/screenshot.jpg", "j");
+	/* top-level gamelist.xml: fallback after port.json and subfolder gameinfo.xml; rejects subpaths and escapes */
+	puts_("Roms/PORTS/images/xmltop.png", "p");
+	puts_("Roms/PORTS/images/xmltop.jpg", "j");
+	puts_("Roms/PORTS/images/wrong.png", "w");
+	puts_("Roms/PORTS/gamelist.xml", "<gameList>"
+	      "<game><path>./Celeste.sh</path><image>./images/wrong.png</image></game>"
+	      "<game><path>./PortMaster.sh</path><image>./images/wrong.png</image></game>"
+	      "<game><path>./XmlTop.sh</path><image>./images/xmltop.png</image></game>"
+	      "<game><path>./XmlTopJpg.sh</path><image>./images/xmltop.jpg</image></game>"
+	      "<game><path>./sub/XmlSub.sh</path><image>./images/xmltop.png</image></game>"
+	      "<game><path>./XmlEsc.sh</path><image>../secret.png</image></game>"
+	      "</gameList>");
 
 	char dir[512];
 	struct pp_listing l;
@@ -265,7 +277,11 @@ void test_port_art(void)
 	CHECK_STR(art_of(&ix, &l, "Big.sh"), "");
 	CHECK_STR(art_of(&ix, &l, "Odd Case.sh"), "oddcase/screenshot.png");
 	CHECK_STR(art_of(&ix, &l, "Dir Cover.sh"), "dircover/screenshot.jpg");
-	CHECK_EQ(ix.n_art, 13);
+	CHECK_STR(art_of(&ix, &l, "XmlTop.sh"), "images/xmltop.png");
+	CHECK_STR(art_of(&ix, &l, "XmlTopJpg.sh"), "images/xmltop.jpg");
+	CHECK_STR(art_of(&ix, &l, "XmlSub.sh"), "");
+	CHECK_STR(art_of(&ix, &l, "XmlEsc.sh"), "");
+	CHECK_EQ(ix.n_art, 15);
 	CHECK_EQ(ix.n_video, 0);
 	pp_media_index_free(&ix);
 	pp_listing_free(&l);

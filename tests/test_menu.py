@@ -5906,7 +5906,9 @@ class TestScraper(WifiCase):
         r = self.go("waitall\n" + SCR_OPEN + "press UP\npress A\nwaitlog run=2\npress B\nwaitlog scraper_screen close\nquit\n",
                     env={"FAKE_SCR_NOKEY": "1", "FAKE_SCR_LIBRETRO": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.scr_calls(), ["start start --source libretro --lang en"])
+        calls = self.scr_calls()
+        self.assertEqual(calls[:1], ["start start --source libretro --lang en"])
+        self.assertTrue(all(c == "term" for c in calls[1:]), calls)
 
     def test_the_row_needs_wifi_and_a_key(self):
         r = self.go("waitall\npress START\nquit\n")

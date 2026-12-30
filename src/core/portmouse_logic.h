@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #define PP_PM_HOLD_MS          600u
+#define PP_PM_QUIT_HOLD_MS     800u
 #define PP_PM_GRAB_FALLBACK_MS 1500u
 #define PP_PM_TICK_MS          16u
 #define PP_PM_DZ_MOVE          0.18f
@@ -21,7 +22,9 @@ struct pp_pm_state {
 	uint64_t grab_since_ms;
 	int l3, r3, combo_latched;
 	uint64_t combo_since_ms;
-	int start, select;
+	int start, select, fn;
+	uint64_t quit_since_ms;
+	int quit_fired;
 	int btn_a, btn_b, btn_x, btn_l1, btn_r1, btn_l2, btn_r2;
 	int dpad_x, dpad_y; /* -1, 0, 1 */
 	float lx, ly, rx, ry; /* normalized -1.0 .. +1.0 */
@@ -34,6 +37,7 @@ struct pp_pm_step {
 	int toggled_on;
 	int toggled_off;
 	int grab_now;
+	int quit_port;
 	int dx, dy;
 	int wheel_x, wheel_y; /* Linux REL_HWHEEL / REL_WHEEL (+1 = up) */
 	int left_changed, left;
